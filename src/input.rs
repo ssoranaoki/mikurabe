@@ -94,9 +94,23 @@ pub fn zoom_label(view: &ViewState) -> String {
     }
 }
 
+/// 1:1 トグルの押された見た目にする値。ViewState のモードと必ず一致させる
+pub fn toggle_active(mode: Mode) -> bool {
+    mode == Mode::OneToOne
+}
+
+/// トグルが押された／戻されたときに、切りかえるモード。
+/// すでにそのモードなら None（何もしない）。ViewState に合わせてトグルを書きかえたときにも
+/// toggled シグナルが来るが、そのときは None になるので、書きかえ→シグナル→書きかえ…の輪にならない
+pub fn toggle_request(current: Mode, active: bool) -> Option<Mode> {
+    let wanted = if active { Mode::OneToOne } else { Mode::Fit };
+    (wanted != current).then_some(wanted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view_state::{Point, Size};
 
     const EPS: f64 = 1e-9;
 
@@ -145,6 +159,37 @@ mod tests {
         assert!(approx(t.factor(0.0), 1.0));
         t.begin();
         assert!(approx(t.factor(0.5), 0.5));
+    }
+
+    #[test]
+    fn toggle_follows_mode_and_requests_only_changes() {
+        assert!(!toggle_active(Mode::Fit));
+        assert!(toggle_active(Mode::OneToOne));
+        // 押すと等倍、戻すと Fit
+        assert_eq!(toggle_request(Mode::Fit, true), Some(Mode::OneToOne));
+        assert_eq!(toggle_request(Mode::OneToOne, false), Some(Mode::Fit));
+        // モードに合わせて書きかえたときのシグナルは何もしない
+        for mode in [Mode::Fit, Mode::OneToOne] {
+            assert_eq!(toggle_request(mode, toggle_active(mode)), None);
+        }
+    }
+
+    #[test]
+    fn zoom_out_of_one_to_one_releases_toggle() {
+        // 1:1 中のホイールは Fit に切りかわる（view_state 案4）。トグルも戻る
+        let view = Size::new(400.0, 300.0);
+        let image = Size::new(1200.0, 900.0);
+        let mut vs = ViewState {
+            mode: Mode::OneToOne,
+            ..ViewState::default()
+        };
+        assert!(toggle_active(vs.mode));
+        vs.zoom_at(1.2, Point::new(200.0, 150.0), view, image, 1.0);
+        assert!(!toggle_active(vs.mode));
+        // 0 キー（reset）でも戻る
+        vs.mode = Mode::OneToOne;
+        vs.reset();
+        assert!(!toggle_active(vs.mode));
     }
 
     #[test]

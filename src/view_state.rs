@@ -6,9 +6,9 @@
 //! 座標の約束:
 //! - マス（枠）の座標は、マスの左上を (0, 0) とする画面の単位（GTK の論理ピクセル）
 //! - `center` は画像に対する割合。画像の左上が (0, 0)、右下が (1, 1)
-//! - `scale_factor` は「画面の単位1つが何ピクセルか」。等倍（1:1）の「画面1ピクセル」を
-//!   論理ピクセルにするか物理ピクセルにするかは未決（design.md 未決事項7）なので、呼ぶ側が渡す。
-//!   論理ピクセルにするなら 1.0、物理ピクセルにするなら GTK の scale_factor を渡す
+//! - `scale_factor` は「画面の単位1つが物理ピクセルいくつか」。等倍（1:1）は
+//!   「画像1ピクセル＝画面の物理ピクセル1つ」と決めた（2026-12-05、design.md 未決事項7）。
+//!   呼ぶ側が GDK の surface の scale（分数スケールなら 1.25 など）を渡す
 
 /// zoom の下限（案）。Fit の 25%。倍率メニューの最小（25%）に合わせた
 pub const ZOOM_MIN: f64 = 0.25;
@@ -97,6 +97,18 @@ impl ViewState {
         }
     }
 
+    /// 画像1ピクセルが、画面の物理ピクセルいくつになるか
+    pub fn device_pixels_per_image_pixel(&self, view: Size, image: Size, scale_factor: f64) -> f64 {
+        self.scale(view, image, scale_factor) * scale_factor
+    }
+
+    /// 画像のピクセルをそのまま見せる（拡大の補間をしない）か。
+    /// 画像1ピクセルが物理ピクセル1つ以上になるとき（等倍とそれより拡大したとき）に true（mvp.md「拡大の描き方」）。
+    /// 等倍の計算 `1 / s * s` が浮動小数点でわずかに 1 を下回っても true になるよう、少し余裕を持たせる
+    pub fn shows_pixels(&self, view: Size, image: Size, scale_factor: f64) -> bool {
+        self.device_pixels_per_image_pixel(view, image, scale_factor) >= 1.0 - 1e-6
+    }
+
     /// マスのどこに、どの大きさで画像を描くか。
     /// `center` の点がマスの中心に来るように置く。マスか画像の大きさが 0 なら大きさ 0 の矩形を返す
     pub fn dest_rect(&self, view: Size, image: Size, scale_factor: f64) -> Rect {
@@ -171,6 +183,14 @@ impl ViewState {
     /// Fit と OneToOne を切りかえる。center と zoom は変えない
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
+    }
+
+    /// Fit と OneToOne を入れかえる（キーの 1）。center と zoom は変えない
+    pub fn toggle_mode(&mut self) {
+        self.set_mode(match self.mode {
+            Mode::Fit => Mode::OneToOne,
+            Mode::OneToOne => Mode::Fit,
+        });
     }
 
     /// Fit に戻す（zoom 1.0、画像の真ん中）
@@ -312,6 +332,59 @@ mod tests {
             let (x, y) = screen_pos(vs.dest_rect(view, image, 1.0), 0.2, 0.9);
             assert!(approx(x, 200.0) && approx(y, 150.0));
         }
+    }
+
+    #[test]
+    fn toggle_mode_round_trip_keeps_center_and_zoom() {
+        let mut vs = ViewState {
+            mode: Mode::Fit,
+            zoom: 3.0,
+            center: (0.25, 0.75),
+        };
+        vs.toggle_mode();
+        assert_eq!(vs.mode, Mode::OneToOne);
+        vs.toggle_mode();
+        assert_eq!(
+            vs,
+            ViewState {
+                mode: Mode::Fit,
+                zoom: 3.0,
+                center: (0.25, 0.75),
+            }
+        );
+    }
+
+    #[test]
+    fn one_to_one_is_one_image_pixel_per_device_pixel() {
+        let view = Size::new(400.0, 300.0);
+        let image = Size::new(1000.0, 800.0);
+        let vs = ViewState {
+            mode: Mode::OneToOne,
+            ..ViewState::default()
+        };
+        // 分数スケール（1.25・1.5・1.75）でも物理ピクセル1つ
+        for sf in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            let ratio = vs.device_pixels_per_image_pixel(view, image, sf);
+            assert!((ratio - 1.0).abs() < 1e-9, "sf {sf}: {ratio}");
+            assert!(vs.shows_pixels(view, image, sf), "sf {sf}");
+        }
+    }
+
+    #[test]
+    fn pixels_are_shown_only_when_magnified() {
+        let view = Size::new(400.0, 300.0);
+        let image = Size::new(1000.0, 800.0); // Fit の倍率は 0.375
+        let mut vs = ViewState::default();
+        // Fit のまま（縮小）は補間する
+        assert!(!vs.shows_pixels(view, image, 1.0));
+        // HiDPI 2 では Fit 0.375 は物理ピクセルで 0.75。まだ縮小
+        assert!(!vs.shows_pixels(view, image, 2.0));
+        // 物理ピクセルで 1 を超えるまで拡大すると、ピクセルを見せる
+        vs.zoom = 3.0; // 0.375 * 3 = 1.125
+        assert!(vs.shows_pixels(view, image, 1.0));
+        vs.zoom = 2.0; // 0.75 物理ピクセル（sf 1）、1.5（sf 2）
+        assert!(!vs.shows_pixels(view, image, 1.0));
+        assert!(vs.shows_pixels(view, image, 2.0));
     }
 
     #[test]

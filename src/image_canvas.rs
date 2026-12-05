@@ -11,11 +11,6 @@ use gtk::{gdk, glib, graphene, gsk, prelude::*};
 
 use crate::view_state::{Size, ViewState};
 
-/// 等倍の「画面1ピクセル」を論理ピクセルにするか物理ピクセルにするかは未決（design.md 未決事項7）。
-/// 単位3は Fit だけなので値は効かない。等倍を作る単位5で決める。
-/// 操作（sync.rs）も同じ値で計算しないと、描く位置と操作の位置がずれる
-pub const SCALE_FACTOR: f64 = 1.0;
-
 mod imp {
     use super::*;
 
@@ -44,8 +39,15 @@ mod imp {
             };
             let cell = Size::new(f64::from(widget.width()), f64::from(widget.height()));
             let image = Size::new(f64::from(texture.width()), f64::from(texture.height()));
-            // borrow はこの1行の間だけ（GTK を呼ぶ前に手放す。mvp.md「同期の核」）
-            let rect = view.borrow().dest_rect(cell, image, SCALE_FACTOR);
+            let scale_factor = widget.device_scale();
+            // borrow はこの文の間だけ（GTK を呼ぶ前に手放す。mvp.md「同期の核」）
+            let (rect, shows_pixels) = {
+                let vs = view.borrow();
+                (
+                    vs.dest_rect(cell, image, scale_factor),
+                    vs.shows_pixels(cell, image, scale_factor),
+                )
+            };
             if rect.width <= 0.0 || rect.height <= 0.0 {
                 return;
             }
@@ -57,10 +59,15 @@ mod imp {
                 cell.width as f32,
                 cell.height as f32,
             ));
-            // 拡大時の Nearest への切りかえは単位5（等倍）で足す
+            // 等倍とそれより拡大したときはピクセルの角が見えるよう Nearest、縮小は Trilinear（mvp.md）
+            let filter = if shows_pixels {
+                gsk::ScalingFilter::Nearest
+            } else {
+                gsk::ScalingFilter::Trilinear
+            };
             snapshot.append_scaled_texture(
                 texture,
-                gsk::ScalingFilter::Trilinear,
+                filter,
                 &graphene::Rect::new(
                     rect.x as f32,
                     rect.y as f32,
@@ -91,13 +98,26 @@ impl ImageCanvas {
         canvas
     }
 
-    /// マスの大きさと画像の寸法。操作の計算（zoom_at・pan）に渡す
-    pub fn geometry(&self) -> Option<(Size, Size)> {
+    /// マスの大きさ・画像の寸法・画面の単位1つの物理ピクセル数。操作の計算（zoom_at・pan）に渡す。
+    /// 描くとき（snapshot）と同じ値を使わないと、描く位置と操作の位置がずれる
+    pub fn geometry(&self) -> Option<(Size, Size, f64)> {
         let texture = self.imp().texture.borrow();
         let texture = texture.as_ref()?;
         Some((
             Size::new(f64::from(self.width()), f64::from(self.height())),
             Size::new(f64::from(texture.width()), f64::from(texture.height())),
+            self.device_scale(),
         ))
+    }
+
+    /// 画面の単位（論理ピクセル）1つが物理ピクセルいくつか。等倍は物理ピクセル1つに合わせる（2026-12-05 決定）。
+    /// 分数スケール（125% など）も拾えるよう、整数の `scale_factor()` ではなく surface の `scale()`（GDK 4.12〜）を使う。
+    /// まだ窓に載っていない（surface が無い）ときは整数の値で代える
+    fn device_scale(&self) -> f64 {
+        self.native()
+            .and_then(|native| native.surface())
+            .map(|surface| surface.scale())
+            .filter(|scale| *scale > 0.0)
+            .unwrap_or_else(|| f64::from(self.scale_factor()))
     }
 }

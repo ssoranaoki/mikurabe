@@ -1,6 +1,6 @@
 //! 窓の骨組み。上のバーの部品は置くだけで、まだ動かない（単位1）。
 //! 引数で渡した画像を 2×2 で並べる（単位3）。
-//! ズーム・移動の同期は sync.rs（単位4）。
+//! ズーム・移動の同期と 1:1 の切りかえは sync.rs（単位4・5）。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -58,7 +58,7 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     grid_choice.set_tooltip_text(Some("並べる枚数"));
 
     let one_to_one = gtk::ToggleButton::with_label("1:1");
-    one_to_one.set_tooltip_text(Some("等倍で表示"));
+    one_to_one.set_tooltip_text(Some("等倍で表示（1）"));
 
     // ラベルは ViewSync が今の倍率で書きかえる
     let zoom = gtk::MenuButton::new();
@@ -85,9 +85,10 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     } else {
         // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）
         let view = Rc::new(RefCell::new(ViewState::default()));
-        let sync = ViewSync::new(view, &zoom);
+        let sync = ViewSync::new(view, &zoom, &one_to_one);
         toolbar.set_content(Some(&image_grid(shown, &sync)));
         window.add_controller(sync.shortcuts());
+        sync.watch_scale(&window);
     }
     window
 }
