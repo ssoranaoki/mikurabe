@@ -1,18 +1,24 @@
-// 単位2の時点では画面から使っていない（単位3・4で ImageCanvas とウィンドウから使う）ため、
-// 使い始めるまでは未使用の警告を止めておく
-#[allow(dead_code)]
+mod image_canvas;
 mod view_state;
 mod window;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
 
 const APP_ID: &str = "io.github.ssoranaoki.Mikurabe";
 
 fn main() -> glib::ExitCode {
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    // HANDLES_OPEN: 引数にファイルがあれば open、無ければ activate のどちらか一方だけが呼ばれる
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
+        .build();
+    app.connect_startup(|_| window::load_css());
     app.connect_activate(|app| {
-        window::build(app).present();
+        window::build(app, &[]).present();
+    });
+    app.connect_open(|app, files, _hint| {
+        window::build(app, files).present();
     });
     app.run()
 }

@@ -14,7 +14,10 @@
    - 単位2「ViewState と描く位置の計算」: src/view_state.rs、テスト11本が通る（2026-12-05）
      - 実装係の案: zoom 0.25〜128（Fit=1.0）、center は 0〜1 に収める、scale_factor は引数（HiDPI 未決）
      - 案4（要確認・単位5の前）: 1:1 中にズームすると、今の見かけの大きさから Fit に切りかえて続ける
-   - 次: 単位3「引数で渡した画像を 2×2 で Fit 表示」
+   - 単位3「引数の画像を 2×2 で Fit 表示」: src/image_canvas.rs（自作ウィジェット）＋ window.rs、build・clippy・test 通過（2026-12-05）。ユーザー確認待ち
+     - 確認コマンド: cargo run -- docs/mockups/01-dark-fullscreen.png docs/mockups/04-3x3-grid.png docs/mockups/overview.jpg docs/mockups/11-grid-strip-final.png
+     - 5枚以上は先頭4枚だけ（「9 / 24」の形は単位7で決める）
+   - 次: 単位3の確認 OK → 単位4「ズーム・移動の同期」（その前にホイールの役目を決める）
    - 単位4・5・7 の前に決めること: ←→で送る量、副題「9 / 24」の意味、倍率表示の意味、ホイールの役目、HiDPI の等倍、最低バージョン（design.md の未決事項）
    - ビルドに gtk4-devel・libadwaita-devel が要る（2026-12-05 時点で未導入。ユーザーが sudo dnf で入れる）
    - PNG は合計約22MB。git に入れるか（JPEG に縮めるか）は未決なので、まだコミットしていない
