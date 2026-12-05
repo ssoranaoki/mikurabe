@@ -1,0 +1,165 @@
+# mikurabe 設計書
+
+複数の画像を並べ、ズーム・移動を同期して見比べる Fedora 向けの画像比較ビューアー。Rust＋GTK4＋libadwaita、MIT。
+
+## 状態
+
+- 見本画像の合意待ち。合意までコードは書かない
+- この文書の「案」は設計係が足したもの。ユーザーの合意で確定する
+
+## 目的
+
+- 自分の使い方にぴったり合う画像比較ビューアーを作り、MIT の OSS で公開する
+- 似たアプリ Image Compare（GPLv3・Qt）は ComfyUI の候補選びに合わないので、自分で作る
+- 機能を足すか迷ったら「作者が使うか？」で決める
+- 対象は Fedora のみ
+
+## 感じてほしいこと（ユーザー合意待ち）
+
+- 案:「4枚が1枚の写真のように一緒に動く」
+
+## 使う場面
+
+| # | 場面 | 枚数・サイズ | 要る機能 |
+|---|---|---|---|
+| 1 | ComfyUI の同じプロンプトからの候補 | 4枚以上・同サイズ | グリッドで並べる、良いものに印、シード・プロンプトを見る |
+| 2 | 写真の編集前後 | 2枚・同サイズ | スライダー、点滅 |
+| 3 | 拡大・圧縮の仕上がり | 2〜3枚・サイズ違い | 等倍（1:1）、差分、ファイルサイズ |
+
+## 設計の芯
+
+- 倍率と位置は、共通の状態を1つだけ持つ（同期の核）。各画面はこれを読んで描くだけ
+- 位置はピクセルでなく「画像に対する割合」で持つ。サイズ違いの画像でも同じ場所がそろう
+- 等倍（1:1）表示に切りかえられる
+
+## 共通の表示状態（ViewState）の案
+
+```
+ViewState（案）
+  mode:    Fit | OneToOne      // 合わせ表示 か 等倍
+  zoom:    f64                 // Fit のときの倍率。1.0 = 枠に収まる大きさ
+  center:  (f64, f64)          // 画面の中心に来る画像上の点。0.0〜1.0 の割合（左上が 0,0）
+```
+
+- 持つのは1つだけ。ズーム・移動の操作はすべてこれを書き換え、全部の画面が描き直す
+- 画像ごとに違うもの（ピクセル寸法、ファイル情報）は ViewState に入れず、画像の側に持つ
+
+### 「割合」と「等倍」の両立（案）
+
+- Fit: 各画像を「枠に収まる大きさ × zoom」で描く。サイズ違いでも見かけの大きさと中心の場所がそろう
+- OneToOne: 各画像を「画像1ピクセル = 画面1ピクセル」で描く。中心は同じ `center`（割合）を使う
+  - 同じ場所を中心に見られるが、大きい画像ほど写る範囲は狭くなる。これは等倍比較の意図どおりと考える
+- 移動のドラッグ量（画面ピクセル）は、操作した画面の画像の寸法で割って割合に直し、`center` に足す
+- Fit ↔ OneToOne を切りかえても `center` は変えない。見ていた場所がそのまま残る
+
+## 作る順
+
+### v0.1 MVP
+- 2〜4分割とグリッド表示
+- ズーム・移動の同期（割合で）
+- 開き方: ドラッグ＆ドロップ・フォルダ・コマンドライン引数
+- ←→で画像を送る
+- 等倍（1:1）表示
+
+### v0.2 ComfyUI 候補選び
+- PNG の tEXt からプロンプト・シードを読む（ComfyUI が書く項目。項目名は実物の PNG で確かめる＝未確定）
+- ★・×の印を付ける
+- 結果を JSON（ファイル名・印・シード）に書き出す、または別フォルダへ移す
+
+### v0.3 編集前後
+- スライダー比較
+- 点滅比較
+
+### v0.4 拡大・圧縮
+- 差分表示（GtkGLArea／シェーダ）
+- 解像度とファイルサイズの表示
+
+### 後で
+- EXIF 比較
+- HEIC/RAW
+
+## データを画面の外へ渡す
+
+画面を開かない人・道具（スクリプト、ほかの自分用 UI）が結果を使えるよう、v0.2 の印の結果を機械が読める JSON で出す。
+
+### JSON 書き出しの項目案
+
+```json
+{
+  "schema": "mikurabe.marks/1",
+  "exported_at": "2026-12-05T10:00:00+09:00",
+  "folder": "/path/to/candidates",
+  "items": [
+    {
+      "file": "ComfyUI_00012_.png",
+      "mark": "star",
+      "seed": 123456789,
+      "prompt": "...",
+      "negative_prompt": "...",
+      "width": 1024,
+      "height": 1024,
+      "file_size_bytes": 1534000,
+      "source_keys": ["prompt", "workflow"]
+    }
+  ]
+}
+```
+
+- ユーザーの要件は ファイル名・印・シード。それ以外（prompt・寸法・サイズ・schema など）は案
+- `mark` は表示用の記号ではなく値で持つ（案: `"star" | "reject" | null`）
+- `seed` は数値で持つ。読めなかったときは `null`（空文字にしない）
+- `source_keys` はどの tEXt 項目から読んだかの記録（案）。項目名が未確定なので、読めた元を残しておく
+- 置き場所・ファイル名は未決
+
+## 技術
+
+| 用途 | 選んだもの | 公式ドキュメント |
+|---|---|---|
+| 画面 | Rust＋GTK4（gtk4-rs） | https://gtk-rs.org/gtk4-rs/stable/latest/docs/gtk4/ ・ https://gtk-rs.org/gtk4-rs/stable/latest/book/ |
+| GNOME の部品 | libadwaita（libadwaita-rs） | https://crates.io/crates/libadwaita |
+| 画像の読み込み | image クレート | https://docs.rs/image/latest/image/ |
+| PNG のテキスト | png クレート | https://docs.rs/png/latest/png/struct.Info.html |
+| EXIF | kamadak-exif | https://docs.rs/kamadak-exif/latest/exif/ |
+| 差分表示 | GtkGLArea／シェーダ | https://docs.gtk.org/gtk4/class.GLArea.html |
+| 依存のライセンス確認 | cargo-deny | https://embarkstudios.github.io/cargo-deny/ |
+| 配布 | 最初 COPR、あとで Flathub | https://docs.pagure.org/copr.copr/ ・ https://docs.flathub.org/ |
+
+- gtk4-rs・libadwaita-rs は、コードを書く前に公式ドキュメントで今の API を確かめる
+- png クレート（0.18.1 で確認）では、tEXt は `Info::uncompressed_latin1_text`、zTXt は `compressed_latin1_text`、iTXt は `utf8_text` に入る。ComfyUI がどれで書くかは実物で確かめる
+- GtkGLArea はクラス自体は非推奨ではない（4.12 で OpenGL ES 関係の `use-es` だけが非推奨）
+- 本体は MIT。Loupe・Image Compare（GPL）のコードは写さず、参考に読むだけ
+- cargo-deny で、MIT と合わない依存ライセンスが入っていないか確かめる
+
+## ファイルの分け方（案）
+
+```
+src/
+  main.rs          起動・引数
+  app/             アプリ・ウィンドウ（libadwaita）
+  view_state.rs    ViewState と操作（ズーム・移動・モード切りかえ）
+  layout/          分割・グリッド・スライダー・点滅
+  image_source/    読み込み（image）、寸法・ファイルサイズ
+  meta/            PNG テキスト（png）、EXIF（kamadak-exif）
+  marks/           印と JSON 書き出し・フォルダ移動
+  diff/            差分表示（GtkGLArea）
+```
+
+- ViewState は GTK に依存させず、単体でテストできる形にする（案）
+
+## 入れないもの
+
+- 画像の編集
+- 写真の整理・ライブラリ管理
+- Fedora 以外への対応（v1 の間）
+
+## 未決事項
+
+1. 見本画像（画面のイメージ）の合意
+2. 「感じてほしいこと」の1行の合意
+3. ComfyUI が PNG に書く tEXt の項目名（実物の PNG で確かめる）。シード・プロンプトをどこから取るか（workflow の JSON の中を探すかどうか）
+4. 等倍（1:1）の「画面1ピクセル」を、HiDPI で論理ピクセルにするか物理ピクセルにするか
+5. 等倍でサイズ違いの画像を並べたときの、移動量の基準にする画像（操作した画面か、1枚目か）
+6. JSON の置き場所・ファイル名、項目案のどこまでを入れるか
+7. 「別フォルダへ移す」の移し先の決め方（★用・×用のフォルダ名など）と、移すか JSON だけかの既定
+8. グリッドの最大枚数
+9. 対応する Fedora のバージョンと、GTK4・libadwaita の最低バージョン
