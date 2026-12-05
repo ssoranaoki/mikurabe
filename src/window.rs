@@ -1,5 +1,6 @@
 //! 窓の骨組み。上のバーの部品は置くだけで、まだ動かない（単位1）。
 //! 引数で渡した画像を 2×2 で並べる（単位3）。
+//! ズーム・移動の同期は sync.rs（単位4）。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,6 +9,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio};
 
 use crate::image_canvas::ImageCanvas;
+use crate::sync::ViewSync;
 use crate::view_state::ViewState;
 
 /// グリッド枚数の選択肢。並びは DropDown の位置と同じ。
@@ -58,8 +60,8 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     let one_to_one = gtk::ToggleButton::with_label("1:1");
     one_to_one.set_tooltip_text(Some("等倍で表示"));
 
+    // ラベルは ViewSync が今の倍率で書きかえる
     let zoom = gtk::MenuButton::new();
-    zoom.set_label("100%");
     zoom.set_tooltip_text(Some("倍率"));
     zoom.set_menu_model(Some(&zoom_menu()));
 
@@ -70,21 +72,24 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
-    if shown.is_empty() {
-        toolbar.set_content(Some(&empty_page()));
-    } else {
-        // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）
-        let view = Rc::new(RefCell::new(ViewState::default()));
-        toolbar.set_content(Some(&image_grid(shown, &view)));
-    }
-
-    adw::ApplicationWindow::builder()
+    let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("mikurabe")
         .default_width(1280)
         .default_height(860)
         .content(&toolbar)
-        .build()
+        .build();
+
+    if shown.is_empty() {
+        toolbar.set_content(Some(&empty_page()));
+    } else {
+        // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）
+        let view = Rc::new(RefCell::new(ViewState::default()));
+        let sync = ViewSync::new(view, &zoom);
+        toolbar.set_content(Some(&image_grid(shown, &sync)));
+        window.add_controller(sync.shortcuts());
+    }
+    window
 }
 
 fn empty_page() -> adw::StatusPage {
@@ -112,7 +117,7 @@ pub fn load_css() {
 }
 
 /// 2×2 のグリッド。マスの大きさはそろえる（homogeneous）
-fn image_grid(files: &[gio::File], view: &Rc<RefCell<ViewState>>) -> gtk::Grid {
+fn image_grid(files: &[gio::File], sync: &Rc<ViewSync>) -> gtk::Grid {
     let grid = gtk::Grid::builder()
         .row_homogeneous(true)
         .column_homogeneous(true)
@@ -125,7 +130,7 @@ fn image_grid(files: &[gio::File], view: &Rc<RefCell<ViewState>>) -> gtk::Grid {
         .build();
     for index in 0..GRID_ROWS * GRID_COLUMNS {
         let cell = match files.get(index) {
-            Some(file) => image_cell(file, view),
+            Some(file) => image_cell(file, sync),
             // 枚数がマスより少ないときは空きマスにして、2×2 の並びを崩さない
             None => gtk::Overlay::new(),
         };
@@ -143,10 +148,14 @@ fn image_grid(files: &[gio::File], view: &Rc<RefCell<ViewState>>) -> gtk::Grid {
 }
 
 /// 1マス: 絵（読めなければ理由の文字）＋左下にファイル名
-fn image_cell(file: &gio::File, view: &Rc<RefCell<ViewState>>) -> gtk::Overlay {
+fn image_cell(file: &gio::File, sync: &Rc<ViewSync>) -> gtk::Overlay {
     let overlay = gtk::Overlay::new();
     match load_texture(file) {
-        Ok(texture) => overlay.set_child(Some(&ImageCanvas::new(texture, Rc::clone(view)))),
+        Ok(texture) => {
+            let canvas = ImageCanvas::new(texture, sync.view());
+            sync.attach(&canvas);
+            overlay.set_child(Some(&canvas));
+        }
         Err(message) => {
             let label = gtk::Label::new(Some(&format!("読めません\n{message}")));
             label.set_wrap(true);

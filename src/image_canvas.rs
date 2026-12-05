@@ -12,8 +12,9 @@ use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use crate::view_state::{Size, ViewState};
 
 /// 等倍の「画面1ピクセル」を論理ピクセルにするか物理ピクセルにするかは未決（design.md 未決事項7）。
-/// 単位3は Fit だけなので値は効かない。等倍を作る単位5で決める
-const SCALE_FACTOR: f64 = 1.0;
+/// 単位3は Fit だけなので値は効かない。等倍を作る単位5で決める。
+/// 操作（sync.rs）も同じ値で計算しないと、描く位置と操作の位置がずれる
+pub const SCALE_FACTOR: f64 = 1.0;
 
 mod imp {
     use super::*;
@@ -88,5 +89,15 @@ impl ImageCanvas {
         canvas.imp().texture.replace(Some(texture));
         canvas.imp().view.replace(Some(view));
         canvas
+    }
+
+    /// マスの大きさと画像の寸法。操作の計算（zoom_at・pan）に渡す
+    pub fn geometry(&self) -> Option<(Size, Size)> {
+        let texture = self.imp().texture.borrow();
+        let texture = texture.as_ref()?;
+        Some((
+            Size::new(f64::from(self.width()), f64::from(self.height())),
+            Size::new(f64::from(texture.width()), f64::from(texture.height())),
+        ))
     }
 }

@@ -17,7 +17,12 @@
    - 単位3「引数の画像を 2×2 で Fit 表示」: src/image_canvas.rs（自作ウィジェット）＋ window.rs、build・clippy・test 通過（2026-12-05）。ユーザー確認待ち
      - 確認コマンド: cargo run -- docs/mockups/01-dark-fullscreen.png docs/mockups/04-3x3-grid.png docs/mockups/overview.jpg docs/mockups/11-grid-strip-final.png
      - 5枚以上は先頭4枚だけ（「9 / 24」の形は単位7で決める）
-   - 次: 単位3の確認 OK → 単位4「ズーム・移動の同期」（その前にホイールの役目を決める）
+   - 単位3: ユーザー確認 OK
+   - 単位4「ズーム・移動の同期」: src/sync.rs（ViewSync・update_view）＋ src/input.rs（GTK なしの計算、テスト5本）。build・clippy・test（16本）通過（2026-12-05）。ユーザー確認待ち
+     - 決定: ホイールだけでズーム、ドラッグで移動、ピンチでズーム、0 で Fit
+     - 案: 1刻み 1.2 倍、タッチパッド 30px で1刻み、倍率表示は Fit=100% の %（1:1 中は「1:1」）
+     - 未決: + − キーも足すか（mvp.md には + − 0 とある）
+   - 次: 単位4の確認 OK → 単位5「等倍（1:1）」（案4: 1:1 中のズームの動きを実機で確かめる）
    - 単位4・5・7 の前に決めること: ←→で送る量、副題「9 / 24」の意味、倍率表示の意味、ホイールの役目、HiDPI の等倍、最低バージョン（design.md の未決事項）
    - ビルドに gtk4-devel・libadwaita-devel が要る（2026-12-05 時点で未導入。ユーザーが sudo dnf で入れる）
    - PNG は合計約22MB。git に入れるか（JPEG に縮めるか）は未決なので、まだコミットしていない
