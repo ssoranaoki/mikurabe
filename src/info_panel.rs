@@ -15,6 +15,7 @@ use gtk::glib;
 
 use crate::comfy::ComfyMeta;
 use crate::info_text::{self, MISSING};
+use crate::marks::Mark;
 
 /// 欄の幅（論理ピクセル）の範囲
 const MIN_WIDTH: f64 = 280.0;
@@ -26,6 +27,8 @@ const LOADING: &str = "読み込み中…";
 pub struct Head {
     pub name: String,
     pub dimensions: Option<(i32, i32)>,
+    /// 印（★・×）。付いていなければ「—」
+    pub mark: Option<Mark>,
 }
 
 /// 別スレッドで読む項目
@@ -137,6 +140,7 @@ impl Row {
 pub struct InfoPanel {
     split: adw::OverlaySplitView,
     name: Row,
+    mark: Row,
     dimensions: Row,
     size: Row,
     seed: Row,
@@ -153,6 +157,7 @@ impl InfoPanel {
         let panel = Self {
             split: adw::OverlaySplitView::new(),
             name,
+            mark: Row::new("印", false, true, false),
             dimensions: Row::new("寸法", false, true, true),
             size: Row::new("ファイルサイズ", false, true, true),
             seed: Row::new("シード", true, true, true),
@@ -183,9 +188,10 @@ impl InfoPanel {
         Rc::new(panel)
     }
 
-    fn rows(&self) -> [&Row; 7] {
+    fn rows(&self) -> [&Row; 8] {
         [
             &self.name,
+            &self.mark,
             &self.dimensions,
             &self.size,
             &self.seed,
@@ -225,6 +231,7 @@ impl InfoPanel {
             &Head {
                 name: String::new(),
                 dimensions: None,
+                mark: None,
             },
             Some(&Body::default()),
         );
@@ -240,6 +247,7 @@ impl InfoPanel {
             None,
         );
         self.name.value.set_tooltip_text(Some(&head.name));
+        self.mark.set(info_text::mark_text(head.mark), None);
         let dimensions = head
             .dimensions
             .map(|(w, h)| info_text::format_dimensions(w, h));

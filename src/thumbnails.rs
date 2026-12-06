@@ -6,7 +6,7 @@
 //! - 小さな絵は、見えた項目から1枚ずつ、アイドルのときに読む（全部を最初に読まない）。
 //!   読んだ全体の Texture は帯の大きさに縮めて取っておき、全体はすぐ捨てる（何百枚でもメモリが膨らまない）
 //! - 枠・クラスの計算は gallery.rs（GTK なし）
-//! - 将来の ★／× の印は、項目の絵（ThumbPicture）の右上に gtk::Overlay で重ねる（v0.2）
+//! - ★／× の印は、項目の絵（ThumbPicture）を gtk::Overlay に入れて右上に重ねる（marks_ui.rs。マスと同じ）
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -17,6 +17,8 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk, prelude::*};
 
 use crate::gallery::{FramePart, frame_part, scroll_offset};
+use crate::marks::Mark;
+use crate::marks_ui::MarkBadge;
 
 /// サムネイル1枚の大きさ（論理ピクセル）。見本の「90px 前後」
 const THUMB_W: i32 = 120;
@@ -82,10 +84,11 @@ impl ThumbPicture {
     }
 }
 
-/// 項目1つの部品（枠の Box の中に 絵＋番号）
+/// 項目1つの部品（枠の Box の中に、Overlay（絵＋印）と番号）
 struct Parts {
     frame: gtk::Box,
     picture: ThumbPicture,
+    badge: MarkBadge,
     label: gtk::Label,
 }
 
@@ -95,18 +98,25 @@ impl Parts {
         frame.add_css_class("mikurabe-thumb");
         let label = gtk::Label::new(None);
         label.add_css_class("caption");
-        frame.append(&ThumbPicture::new());
+        let overlay = gtk::Overlay::new();
+        overlay.set_halign(gtk::Align::Center);
+        overlay.set_child(Some(&ThumbPicture::new()));
+        MarkBadge::attach(&overlay);
+        frame.append(&overlay);
         frame.append(&label);
         frame
     }
 
     fn of(item: &gtk::ListItem) -> Option<Self> {
         let frame = item.child()?.downcast::<gtk::Box>().ok()?;
-        let picture = frame.first_child()?.downcast::<ThumbPicture>().ok()?;
+        let overlay = frame.first_child()?.downcast::<gtk::Overlay>().ok()?;
+        let picture = overlay.child()?.downcast::<ThumbPicture>().ok()?;
+        let badge = MarkBadge::of(&overlay)?;
         let label = frame.last_child()?.downcast::<gtk::Label>().ok()?;
         Some(Self {
             frame,
             picture,
+            badge,
             label,
         })
     }
@@ -158,6 +168,8 @@ struct Shared {
     /// いま画面に付いている項目
     bound: RefCell<Vec<glib::WeakRef<gtk::ListItem>>>,
     thumbs: RefCell<Vec<Thumb>>,
+    /// 画像ごとの印（項目の使い回しのとき、付け直す元）
+    marks: RefCell<Vec<Option<Mark>>>,
     /// 読みたい項目。後から来たもの（いま見えているもの）から読む
     queue: RefCell<Vec<usize>>,
     loading: Cell<bool>,
@@ -179,6 +191,9 @@ impl Shared {
         };
         parts.label.set_text(&(index + 1).to_string());
         apply_frame(&parts.frame, frame_part(&self.range.borrow(), index));
+        parts
+            .badge
+            .set(self.marks.borrow().get(index).copied().flatten());
         self.bound.borrow_mut().push(item.downgrade());
         // 部品は使い回しなので、前の項目の絵が残らないよう毎回入れなおす
         let state = match self.thumbs.borrow().get(index) {
@@ -323,6 +338,7 @@ impl Strip {
             range: RefCell::new(0..0),
             bound: RefCell::new(Vec::new()),
             thumbs: RefCell::new(files.iter().map(|_| Thumb::Unloaded).collect()),
+            marks: RefCell::new(vec![None; files.len()]),
             queue: RefCell::new(Vec::new()),
             loading: Cell::new(false),
         });
@@ -381,6 +397,38 @@ impl Strip {
 
     pub fn widget(&self) -> &gtk::ScrolledWindow {
         &self.scroll
+    }
+
+    /// 全部の画像の印を入れる（開いたとき。復元した印）
+    pub fn set_marks(&self, marks: &[Option<Mark>]) {
+        self.shared.marks.replace(marks.to_vec());
+        for item in self
+            .shared
+            .bound
+            .borrow()
+            .iter()
+            .filter_map(|w| w.upgrade())
+        {
+            if let Some(parts) = Parts::of(&item) {
+                parts
+                    .badge
+                    .set(marks.get(item.position() as usize).copied().flatten());
+            }
+        }
+    }
+
+    /// 1枚の印が変わったとき。いま見えている項目なら、その場で付け直す
+    pub fn set_mark(&self, index: usize, mark: Option<Mark>) {
+        if let Some(slot) = self.shared.marks.borrow_mut().get_mut(index) {
+            *slot = mark;
+        }
+        if let Some(parts) = self
+            .shared
+            .bound_item(index)
+            .and_then(|item| Parts::of(&item))
+        {
+            parts.badge.set(mark);
+        }
     }
 
     /// 項目（0 始まりの番号）が押されたとき

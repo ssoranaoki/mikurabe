@@ -6,9 +6,7 @@
 //! - 書き込みは一時ファイル → sync_all → rename（途中で落ちても前の JSON が残る）
 //! - 時刻は呼ぶ側が文字列で渡す（`now_rfc3339` は std だけで作った UTC の文字列）
 //!
-//! 画面からはまだ使っていない（v0.2 単位4で使う）。
-
-#![allow(dead_code)]
+//! 画面からは mark_book.rs 経由で使う。
 
 use std::collections::HashMap;
 use std::fmt;
@@ -270,6 +268,7 @@ impl MarksFile {
         Ok(file)
     }
 
+    #[allow(dead_code)] // 単位5（starred/ へ移す）で使う。いまはテストだけ
     pub fn entries(&self) -> &[MarkEntry] {
         &self.entries
     }

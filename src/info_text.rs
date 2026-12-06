@@ -1,5 +1,7 @@
 //! 情報欄に出す文字の組み立て。GTK に依存しない（テストできる）。
 
+use crate::marks::Mark;
+
 /// 読めなかった項目の表示
 pub const MISSING: &str = "—";
 
@@ -16,6 +18,14 @@ pub fn format_size(bytes: u64) -> String {
         unit += 1;
     }
     format!("{value:.1} {}", UNITS[unit])
+}
+
+/// 印の行の表示。印がなければ None（呼ぶ側が「—」を出す）
+pub fn mark_text(mark: Option<Mark>) -> Option<&'static str> {
+    mark.map(|mark| match mark {
+        Mark::Star => "★",
+        Mark::Reject => "×",
+    })
 }
 
 /// 寸法「1024 × 1024」
@@ -46,6 +56,13 @@ pub fn seeds_text(seeds: &[u64]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mark_rows() {
+        assert_eq!(mark_text(Some(Mark::Star)), Some("★"));
+        assert_eq!(mark_text(Some(Mark::Reject)), Some("×"));
+        assert_eq!(mark_text(None), None);
+    }
 
     #[test]
     fn size_units() {

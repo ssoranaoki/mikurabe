@@ -1,4 +1,5 @@
 // comfy・meta は examples/meta.rs からも読み込む
+mod board;
 mod comfy;
 mod gallery;
 mod image_canvas;
@@ -6,12 +7,17 @@ mod info_panel;
 mod info_text;
 mod input;
 mod layout;
+mod mark_book;
 mod marks;
+mod marks_ui;
 mod meta;
+mod shortcuts;
 mod source;
+mod style;
 mod sync;
 mod thumbnails;
 mod view_state;
+mod viewer;
 mod window;
 
 use adw::prelude::*;
@@ -25,7 +31,7 @@ fn main() -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
-    app.connect_startup(|_| window::load_css());
+    app.connect_startup(|_| style::load_css());
     app.connect_activate(|app| {
         window::build(app, &[]).present();
     });

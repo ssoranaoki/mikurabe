@@ -5,6 +5,7 @@
 #[allow(dead_code)]
 #[path = "../src/comfy.rs"]
 mod comfy;
+#[allow(dead_code)] // 画面（mark_book.rs）が使う分は、この example では使わない
 #[path = "../src/marks.rs"]
 mod marks;
 #[allow(dead_code)]
