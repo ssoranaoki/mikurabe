@@ -268,7 +268,6 @@ impl MarksFile {
         Ok(file)
     }
 
-    #[allow(dead_code)] // 単位5（starred/ へ移す）で使う。いまはテストだけ
     pub fn entries(&self) -> &[MarkEntry] {
         &self.entries
     }

@@ -13,6 +13,8 @@ mod marks_ui;
 mod meta;
 mod shortcuts;
 mod source;
+mod starred;
+mod starred_ui;
 mod style;
 mod sync;
 mod thumbnails;

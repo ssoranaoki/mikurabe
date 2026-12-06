@@ -29,12 +29,20 @@ pub struct Viewer {
     pub panel: Rc<InfoPanel>,
     /// 保存できないときなどの知らせ（窓の中身の上に出る）
     pub toasts: adw::ToastOverlay,
+    /// 主メニューの「★ を starred/ へ移す…」（★ が無いときは押せない）
+    pub move_starred: gio::SimpleAction,
     pub board: RefCell<Option<Rc<Board>>>,
 }
 
 impl Viewer {
     pub fn board(&self) -> Option<Rc<Board>> {
         self.board.borrow().clone()
+    }
+
+    /// 「★ を移す」を押せるのは、★ が1枚以上あるときだけ
+    pub fn update_move_starred(&self) {
+        let any = self.board().is_some_and(|board| board.star_count() > 0);
+        self.move_starred.set_enabled(any);
     }
 
     /// `inputs`（ファイルとフォルダ）を開く。いまの一覧は置きかえる（足さない）。
@@ -88,7 +96,16 @@ impl Viewer {
                 }
             });
         }
+        board.connect_marks_changed({
+            let viewer = Rc::downgrade(self);
+            move || {
+                if let Some(viewer) = viewer.upgrade() {
+                    viewer.update_move_starred();
+                }
+            }
+        });
         self.board.replace(Some(board));
+        self.update_move_starred();
     }
 
     /// 何も並べないときの見た目。`nothing_given` は、そもそも何も渡されていないとき（起動直後）
@@ -110,6 +127,7 @@ impl Viewer {
         };
         self.panel.set_content(Some(&page));
         self.panel.clear();
+        self.update_move_starred();
     }
 
     /// ファイル選択の窓を出す。`folders` ならフォルダ（複数）、そうでなければ画像ファイル（複数）。

@@ -5,3 +5,6 @@
 /rpmbuild
 *.rpm
 *.src.rpm
+
+# 手で試すための写し（starred/ へ移す確認など）
+/scratch

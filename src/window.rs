@@ -13,6 +13,7 @@ use crate::gallery::Pager;
 use crate::info_panel::InfoPanel;
 use crate::layout::Layout;
 use crate::shortcuts;
+use crate::starred_ui;
 use crate::sync::ViewSync;
 use crate::view_state::ViewState;
 use crate::viewer::{self, Viewer};
@@ -57,7 +58,16 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
         .sync_create()
         .build();
 
-    // pack_end は右端から順に置くので、見本の左→右（枚数・1:1・倍率・情報）の逆に入れる
+    // 主メニュー。★ が無いあいだは「★ を starred/ へ移す…」は押せない（Viewer が合わせる）
+    let main_menu = gtk::MenuButton::new();
+    main_menu.set_icon_name("open-menu-symbolic");
+    main_menu.set_tooltip_text(Some("メニュー"));
+    main_menu.set_menu_model(Some(&main_menu_model()));
+    let move_starred = gio::SimpleAction::new("move-starred", None);
+    move_starred.set_enabled(false);
+
+    // pack_end は右端から順に置くので、見本の左→右（枚数・1:1・倍率・情報・メニュー）の逆に入れる
+    header.pack_end(&main_menu);
     header.pack_end(&info_toggle);
     header.pack_end(&zoom);
     header.pack_end(&one_to_one);
@@ -100,7 +110,17 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
         sync,
         panel,
         toasts,
+        move_starred: move_starred.clone(),
         board: RefCell::new(None),
+    });
+    window.add_action(&move_starred);
+    move_starred.connect_activate({
+        let viewer = Rc::downgrade(&viewer);
+        move |_, _| {
+            if let Some(viewer) = viewer.upgrade() {
+                starred_ui::ask(&viewer);
+            }
+        }
     });
     // 欄が開いたら、いまの対象の情報を出す（閉じている間は読まない）
     viewer.panel.connect_open_changed({
@@ -149,6 +169,13 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
     viewer.open(&paths);
     window
+}
+
+/// 主メニュー（倍率メニューとは別）
+fn main_menu_model() -> gio::Menu {
+    let menu = gio::Menu::new();
+    menu.append(Some("★ を starred/ へ移す…"), Some("win.move-starred"));
+    menu
 }
 
 /// 倍率の一覧。項目の action（win.zoom-to）はまだ登録していないので、押せない表示になる。

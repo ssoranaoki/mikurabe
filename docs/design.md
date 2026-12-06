@@ -186,7 +186,7 @@ src/
 9. D&D・フォルダで開く
 
 - 同期の核は `Rc<RefCell<ViewState>>` を1つ。書きかえは1か所の関数で行い、全マスを `queue_draw()` する（案）
-- 依存は gtk4 0.11.5（feature v4_12）・libadwaita 0.9.2（feature v1_4）。最低は GTK 4.12・libadwaita 1.4 になる（案）
+- 依存は gtk4 0.11.5（feature v4_12）・libadwaita 0.9.2（feature v1_5。★ を移す確認ダイアログの adw::AlertDialog のため）。最低は GTK 4.12・libadwaita 1.5 になる
 
 ## 入れないもの
 
@@ -210,7 +210,7 @@ MVP の単位に関わるものを先に置く。
 10. ~~端の扱い~~ → 決定（2026-12-06）: 止まる。端では ← / → を押せない見た目にする
 11. ~~フォルダの拡張子と並び順~~ → 決定（2026-12-06）: GTK で開ける画像の拡張子（png・jpg・webp・gif・bmp・tif・avif・jxl など）、サブフォルダは見ない、自然順（2 < 10）
 12. ~~開く手段~~ → 決定（2026-12-06）: D&D・引数・Ctrl+O（ファイル）・Ctrl+Shift+O（フォルダ）。「開く」ボタンは足さない
-13. 最低バージョン: GTK 4.12・libadwaita 1.4（Fedora 44・45 で動く）にする案でよいか
+13. ~~最低バージョン~~ → 決定（2026-12-06）: GTK 4.12・libadwaita 1.5（AlertDialog のため 1.4 から上げた。Fedora 44・45 で動く）
 14. ~~tEXt の項目名~~ → 確認済み（2026-12-06）: `prompt`（API 形式のグラフ）と `workflow`。シード・プロンプトは `prompt` のグラフをたどって探す。KSampler（SDXL テンプレート）の実物でもシード・プロンプト・ネガティブ・モデル名が読めた（docs/samples/ksampler）
 15. ~~JSON の置き場所・ファイル名~~ → 決定（2026-12-06）: 開いたフォルダの `mikurabe-marks.json` に、印を変えるたび自動保存。項目は docs/v0.2.md（未決あり）
 16. ~~移し先~~ → 決定（2026-12-06）: ★ を `starred/` へ、メニューから選んだときだけ移す。同名の扱いなどは docs/v0.2.md の未決事項

@@ -1,6 +1,7 @@
 //! 画像を並べるグリッド（Board）。画像の読み込み・マスの組み立て・対象のマス・情報欄への橋渡し。
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
@@ -14,6 +15,7 @@ use crate::layout::Layout;
 use crate::mark_book::MarkBook;
 use crate::marks::{ItemInfo, Mark};
 use crate::marks_ui::MarkBadge;
+use crate::starred;
 use crate::sync::ViewSync;
 use crate::thumbnails::Strip;
 
@@ -66,6 +68,8 @@ pub struct Board {
     badges: RefCell<Vec<(usize, MarkBadge)>>,
     /// 保存できないときなどの知らせ
     toasts: adw::ToastOverlay,
+    /// 印が変わったときの知らせ先（Viewer が「★ を移す」の押せる状態を合わせる）
+    on_marks_changed: RefCell<Option<Box<dyn Fn()>>>,
     /// 並べ方の DropDown。並びが変わったら表示を合わせる（Viewer が持つ。弱い参照）
     pub grid_choice: glib::WeakRef<gtk::DropDown>,
     // ボタンの closure が Board を持つので、こちらからは弱い参照にして輪を作らない
@@ -129,6 +133,7 @@ impl Board {
             marks: RefCell::new(marks),
             badges: RefCell::new(Vec::new()),
             toasts,
+            on_marks_changed: RefCell::new(None),
             grid_choice: glib::WeakRef::new(),
             prev: prev.downgrade(),
             next: next.downgrade(),
@@ -347,6 +352,34 @@ impl Board {
         if self.target_index() == index {
             self.refresh_info();
         }
+        if let Some(notify) = self.on_marks_changed.borrow().as_ref() {
+            notify();
+        }
+    }
+
+    /// 印が変わったときに呼ぶものを決める（1つだけ）
+    pub fn connect_marks_changed(&self, f: impl Fn() + 'static) {
+        self.on_marks_changed.replace(Some(Box::new(f)));
+    }
+
+    /// ★ の枚数
+    pub fn star_count(&self) -> usize {
+        starred::star_count(self.marks.borrow().marks())
+    }
+
+    /// 開いている画像のパス（並び順）
+    pub fn image_paths(&self) -> Vec<PathBuf> {
+        self.files.iter().filter_map(gio::File::path).collect()
+    }
+
+    /// ★ の画像を starred/ へ移す計画（何も変えない）
+    pub fn starred_plan(&self) -> starred::Plan {
+        let paths: Vec<PathBuf> = self
+            .files
+            .iter()
+            .map(|file| file.path().unwrap_or_default())
+            .collect();
+        starred::plan(&paths, self.marks.borrow().marks())
     }
 
     /// 読めたメタデータ・寸法・ファイルサイズを、JSON に書く形にする。まだ読めていなければ None
@@ -486,7 +519,7 @@ fn load_texture(file: &gio::File) -> Result<gdk::Texture, String> {
 }
 
 /// 画面の下に短く知らせる。本文は文字としてそのまま出す（エラーの文に & や < があっても崩れない）
-fn show_toast(toasts: &adw::ToastOverlay, message: &str) {
+pub fn show_toast(toasts: &adw::ToastOverlay, message: &str) {
     let toast = adw::Toast::new(message);
     toast.set_use_markup(false);
     toasts.add_toast(toast);
