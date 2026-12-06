@@ -496,19 +496,14 @@ mod tests {
         assert_eq!(m, ComfyMeta::default());
     }
 
-    /// 実物（git に入っていない手元ファイル）。無ければ何もしない
+    /// 実物（Comfy Cloud の SDXL テンプレートで作った docs/samples の PNG）
     #[test]
     fn real_comfy_cloud_png() {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/mockups/01-dark-fullscreen.png");
-        if !p.exists() {
-            eprintln!("skip: {} が無い", p.display());
-            return;
-        }
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/samples/ksampler/cabin_1001.png");
         let m = ComfyMeta::read(&p);
-        assert_eq!(m.seed(), Some(0));
+        assert_eq!(m.seed(), Some(1001));
         assert!(m.prompt().is_some_and(|s| !s.is_empty()));
-        // 入力 `model` が文字列ならそれを使う（無ければ class_type の OpenAIGPTImageNodeV2）
-        assert_eq!(m.model(), Some("gpt-image-2"));
+        assert_eq!(m.model(), Some("sd_xl_base_1.0.safetensors"));
         assert!(m.source_keys.contains(&"prompt".to_string()));
     }
 }
