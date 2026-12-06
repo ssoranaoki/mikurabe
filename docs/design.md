@@ -64,7 +64,9 @@ ViewState（案）
 - 実装単位は下の「v0.1 MVP の実装単位」
 
 ### v0.2 ComfyUI 候補選び
-- PNG の tEXt からプロンプト・シードを読む（ComfyUI が書く項目。項目名は実物の PNG で確かめる＝未確定）
+- PNG の tEXt からプロンプト・シードを読む
+  - 実物で確認（2026-12-06、Comfy Cloud の SaveImage の出力）: `tEXt` に `prompt`（実行したグラフ。API 形式の JSON で、ノード id → {class_type, inputs}）と `workflow`（画面の JSON）の2つ
+  - シード・プロンプトは決まった項目ではなく、`prompt` のグラフをたどって探す（例: KSampler の `seed`／`noise_seed`、そこから positive をたどった CLIPTextEncode の `text`。API ノードは `prompt`・`seed` を直接持つ）
 - ★・×の印を付ける
 - 結果を JSON（ファイル名・印・シード）に書き出す、または別フォルダへ移す
 
@@ -208,7 +210,7 @@ MVP の単位に関わるものを先に置く。
 11. ~~フォルダの拡張子と並び順~~ → 決定（2026-12-06）: GTK で開ける画像の拡張子（png・jpg・webp・gif・bmp・tif・avif・jxl など）、サブフォルダは見ない、自然順（2 < 10）
 12. ~~開く手段~~ → 決定（2026-12-06）: D&D・引数・Ctrl+O（ファイル）・Ctrl+Shift+O（フォルダ）。「開く」ボタンは足さない
 13. 最低バージョン: GTK 4.12・libadwaita 1.4（Fedora 44・45 で動く）にする案でよいか
-14. ComfyUI が PNG に書く tEXt の項目名（実物の PNG で確かめる）。シード・プロンプトをどこから取るか（workflow の JSON の中を探すかどうか）… v0.2
+14. ~~tEXt の項目名~~ → 確認済み（2026-12-06）: `prompt`（API 形式のグラフ）と `workflow`。シード・プロンプトは `prompt` のグラフをたどって探す。KSampler を使う一般的なグラフの実物ではまだ確かめていない
 15. JSON の置き場所・ファイル名、項目案のどこまでを入れるか … v0.2
 16. 「別フォルダへ移す」の移し先の決め方（★用・×用のフォルダ名など）と、移すか JSON だけかの既定 … v0.2
 17. 見本画像の PNG（約22MB）を git に入れるか、JPEG に縮めるか
