@@ -1,4 +1,4 @@
-//! グリッドの並び（1×2・1×3・2×2・3×3）と、マスの数・位置の計算（単位6）。GTK には依存しない。
+//! グリッドの並び（1×2・1×3・2×2・3×3、と1枚表示）と、マスの数・位置の計算（単位6・単位10）。GTK には依存しない。
 
 /// 並べ方の選択肢。1×N は横に N 個並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,10 +7,13 @@ pub enum Layout {
     OneByThree,
     TwoByTwo,
     ThreeByThree,
+    /// 1枚だけを窓いっぱいに出す（単位10）。DropDown には出さない（`ALL` に入れない）。
+    /// マスが1つの並びとして扱うので、送る・帯の枠・副題は他の並びと同じ計算で動く
+    Single,
 }
 
 impl Layout {
-    /// DropDown の並びと同じ順
+    /// DropDown の並びと同じ順（1枚表示は含まない）
     pub const ALL: [Layout; 4] = [
         Layout::OneByTwo,
         Layout::OneByThree,
@@ -31,7 +34,7 @@ impl Layout {
 
     pub fn rows(self) -> usize {
         match self {
-            Layout::OneByTwo | Layout::OneByThree => 1,
+            Layout::Single | Layout::OneByTwo | Layout::OneByThree => 1,
             Layout::TwoByTwo => 2,
             Layout::ThreeByThree => 3,
         }
@@ -39,6 +42,7 @@ impl Layout {
 
     pub fn columns(self) -> usize {
         match self {
+            Layout::Single => 1,
             Layout::OneByTwo | Layout::TwoByTwo => 2,
             Layout::OneByThree | Layout::ThreeByThree => 3,
         }
@@ -56,12 +60,16 @@ impl Layout {
             Layout::OneByThree => "1×3",
             Layout::TwoByTwo => "2×2",
             Layout::ThreeByThree => "3×3",
+            Layout::Single => "1枚",
         }
     }
 
-    /// DropDown の位置（`ALL` の添字）
-    pub fn index(self) -> u32 {
-        Layout::ALL.iter().position(|l| *l == self).unwrap_or(0) as u32
+    /// DropDown の位置（`ALL` の添字）。DropDown に無い並び（1枚表示）は None
+    pub fn index(self) -> Option<u32> {
+        Layout::ALL
+            .iter()
+            .position(|l| *l == self)
+            .map(|i| i as u32)
     }
 
     /// DropDown の位置から。範囲外は None
@@ -106,6 +114,13 @@ mod tests {
     }
 
     #[test]
+    fn single_is_one_cell_and_not_in_the_drop_down() {
+        assert_eq!(Layout::Single.cells(), 1);
+        assert_eq!(Layout::Single.position(0), (0, 0));
+        assert!(!Layout::ALL.contains(&Layout::Single));
+    }
+
+    #[test]
     fn position_runs_left_to_right_then_down() {
         assert_eq!(Layout::OneByThree.position(2), (0, 2));
         assert_eq!(Layout::TwoByTwo.position(2), (1, 0));
@@ -115,8 +130,9 @@ mod tests {
     #[test]
     fn index_round_trips_and_rejects_out_of_range() {
         for layout in Layout::ALL {
-            assert_eq!(Layout::from_index(layout.index()), Some(layout));
+            assert_eq!(layout.index().and_then(Layout::from_index), Some(layout));
         }
+        assert_eq!(Layout::Single.index(), None);
         assert_eq!(Layout::from_index(4), None);
         assert_eq!(Layout::from_index(u32::MAX), None);
     }

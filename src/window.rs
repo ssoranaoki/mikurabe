@@ -1,8 +1,9 @@
 //! 窓の骨組み。上のバーの部品は置くだけで、まだ動かない（単位1）。
+//! 1枚表示（単位10）は Layout::Single のページ（Pager が戻り先を覚える）。ダブルクリック・Enter で入り、ダブルクリック・Esc で戻る。
 //! 画像を並べる（単位3）。開く（引数・D&D・Ctrl+O）と窓の中身を入れかえる（単位9、source.rs が一覧を作る）。1×2・1×3・2×2・3×3 の切りかえは単位6、←→ で送るのは単位7。
 //! ズーム・移動の同期と 1:1 の切りかえは sync.rs（単位4・5）。下のサムネイルの帯は thumbnails.rs（単位8）。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
@@ -75,7 +76,7 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
 
     let labels = Layout::ALL.map(Layout::label);
     let grid_choice = gtk::DropDown::from_strings(&labels);
-    grid_choice.set_selected(Layout::default_for_count(0).index());
+    set_drop_down(&grid_choice, Layout::default_for_count(0));
     grid_choice.set_tooltip_text(Some("並べる枚数"));
 
     let one_to_one = gtk::ToggleButton::with_label("1:1");
@@ -138,6 +139,7 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     });
     window.add_controller(page_shortcuts(&viewer));
     window.add_controller(open_shortcuts(&viewer));
+    window.add_controller(single_shortcuts(&viewer));
     window.add_controller(viewer.sync.shortcuts());
     window.add_controller(drop_target(&viewer));
     viewer.sync.watch_scale(&window);
@@ -156,6 +158,11 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
     viewer.open(&paths);
     window
+}
+
+/// 並べ方の DropDown を `layout` の表示にする。DropDown に無い並び（1枚表示）は何も選ばない
+fn set_drop_down(choice: &gtk::DropDown, layout: Layout) {
+    choice.set_selected(layout.index().unwrap_or(gtk::INVALID_LIST_POSITION));
 }
 
 /// ←→（とボタン）。いまの Board があれば送る
@@ -204,7 +211,7 @@ impl Viewer {
         }
         let files: Vec<gio::File> = images.iter().map(gio::File::for_path).collect();
         let layout = Layout::default_for_count(files.len());
-        self.grid_choice.set_selected(layout.index());
+        set_drop_down(&self.grid_choice, layout);
 
         // 1枚以下なら帯は出さない（選ぶものがない）
         let strip = (files.len() >= 2).then(|| Strip::new(&files));
@@ -217,6 +224,7 @@ impl Viewer {
             &self.next,
             strip,
         );
+        board.grid_choice.set(Some(&self.grid_choice));
         board.rebuild();
         self.toolbar.set_content(Some(&board.grid));
         if let Some(strip) = &board.strip {
@@ -361,6 +369,47 @@ pub fn load_css() {
     );
 }
 
+/// Enter（マウスの乗っているマス、なければ先頭のマスを1枚表示に。1枚表示中は元に戻す）・Esc（1枚表示から戻る）。
+/// ポップオーバーや押しているボタンが先に使えるよう、Capture ではなく通常の順で受ける
+fn single_shortcuts(viewer: &Rc<Viewer>) -> gtk::ShortcutController {
+    let controller = gtk::ShortcutController::new();
+    let enter = {
+        let viewer = Rc::downgrade(viewer);
+        gtk::CallbackAction::new(move |_, _| {
+            match viewer.upgrade().and_then(|viewer| viewer.board()) {
+                Some(board) => {
+                    board.toggle_single(None);
+                    glib::Propagation::Stop
+                }
+                None => glib::Propagation::Proceed,
+            }
+        })
+    };
+    controller.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Return|KP_Enter|ISO_Enter"),
+        Some(enter),
+    ));
+    let escape = {
+        let viewer = Rc::downgrade(viewer);
+        gtk::CallbackAction::new(move |_, _| {
+            let left = viewer
+                .upgrade()
+                .and_then(|viewer| viewer.board())
+                .is_some_and(|board| board.leave_single());
+            if left {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        })
+    };
+    controller.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Escape"),
+        Some(escape),
+    ));
+    controller
+}
+
 /// Pager の prev／next
 type PageStep = fn(&mut Pager) -> bool;
 
@@ -399,6 +448,12 @@ struct Board {
     title: adw::WindowTitle,
     /// 下の帯（画像が2枚以上のとき）
     strip: Option<Strip>,
+    /// 自分への弱い参照（マスの操作の closure に渡す）
+    me: Weak<Board>,
+    /// マウスが乗っているマスの画像の番号（Enter で1枚にするマスを決める）
+    hover: Cell<Option<usize>>,
+    /// 並べ方の DropDown。並びが変わったら表示を合わせる（Viewer が持つ。弱い参照）
+    grid_choice: glib::WeakRef<gtk::DropDown>,
     // ボタンの closure が Board を持つので、こちらからは弱い参照にして輪を作らない
     prev: glib::WeakRef<gtk::Button>,
     next: glib::WeakRef<gtk::Button>,
@@ -425,7 +480,7 @@ impl Board {
             .margin_top(GRID_SPACING)
             .margin_bottom(GRID_SPACING)
             .build();
-        Rc::new(Self {
+        Rc::new_cyclic(|me| Self {
             files: files.to_vec(),
             textures: RefCell::new(vec![None; files.len()]),
             pager: RefCell::new(Pager::new(files.len(), layout)),
@@ -433,15 +488,53 @@ impl Board {
             sync,
             title,
             strip,
+            me: me.clone(),
+            hover: Cell::new(None),
+            grid_choice: glib::WeakRef::new(),
             prev: prev.downgrade(),
             next: next.downgrade(),
         })
     }
 
-    /// 並びを切りかえる。ページの先頭の画像はそのまま。ズームと位置も変えない
+    /// 並びを切りかえる。ページの先頭の画像はそのまま。ズームと位置も変えない。
+    /// 1枚表示中なら、1枚表示を抜けてその並びにする
     fn set_layout(&self, layout: Layout) {
-        self.pager.borrow_mut().set_layout(layout);
+        {
+            let mut pager = self.pager.borrow_mut();
+            // すでにその並びなら何もしない（rebuild が DropDown を合わせたときの通知も、ここで止まる）
+            if !pager.is_single() && pager.layout() == layout {
+                return;
+            }
+            pager.set_layout(layout);
+        }
         self.rebuild();
+    }
+
+    /// 1枚表示に入る／出る。`index` はどの画像を1枚にするか。None なら
+    /// マウスが乗っているマス、なければ先頭のマス。1枚表示中は `index` に関わらず元に戻す。
+    /// ズーム・位置（共有の ViewState）には触れない
+    fn toggle_single(&self, index: Option<usize>) {
+        let changed = {
+            let mut pager = self.pager.borrow_mut();
+            if pager.is_single() {
+                pager.exit_single()
+            } else {
+                let index = index.or(self.hover.get()).unwrap_or(pager.range().start);
+                pager.enter_single(index)
+            }
+        };
+        if changed {
+            self.rebuild();
+        }
+    }
+
+    /// 1枚表示から戻る（Esc）。1枚表示でなければ何もせず false
+    fn leave_single(&self) -> bool {
+        let left = self.pager.borrow_mut().exit_single();
+        if left {
+            self.rebuild();
+        }
+        left
     }
 
     /// ←→。端では何もしない（ボタンも押せない見た目になっている）
@@ -468,6 +561,7 @@ impl Board {
         let layout = pager.layout();
         let shown = pager.range();
         self.sync.clear_canvases();
+        self.hover.set(None);
         while let Some(old) = self.grid.first_child() {
             self.grid.remove(&old);
         }
@@ -485,6 +579,9 @@ impl Board {
             self.grid.attach(&cell, column as i32, row as i32, 1, 1);
         }
         self.title.set_subtitle(&pager.subtitle());
+        if let Some(choice) = self.grid_choice.upgrade() {
+            set_drop_down(&choice, layout);
+        }
         if let Some(strip) = &self.strip {
             strip.set_range(shown);
         }
@@ -533,7 +630,52 @@ impl Board {
         label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         label.add_css_class("mikurabe-filename");
         overlay.add_overlay(&label);
+        self.add_single_gestures(&overlay, index);
         overlay
+    }
+
+    /// マスの操作: ダブルクリックで1枚表示に入る／出る、マウスの乗っているマスを覚える。
+    /// ダブルクリックは「離したとき」に見る。ドラッグが始まるとクリックは取り消されるので、
+    /// 移動の操作とぶつからない。グリッドを組みかえる（このマスを捨てる）のはクリックの処理が終わってから
+    fn add_single_gestures(&self, cell: &gtk::Overlay, index: usize) {
+        let click = gtk::GestureClick::new();
+        click.set_button(gdk::BUTTON_PRIMARY);
+        click.connect_released({
+            let board = self.me.clone();
+            move |_, n_press, _, _| {
+                if n_press != 2 {
+                    return;
+                }
+                let board = board.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(board) = board.upgrade() {
+                        board.toggle_single(Some(index));
+                    }
+                });
+            }
+        });
+        cell.add_controller(click);
+
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_enter({
+            let board = self.me.clone();
+            move |_, _, _| {
+                if let Some(board) = board.upgrade() {
+                    board.hover.set(Some(index));
+                }
+            }
+        });
+        motion.connect_leave({
+            let board = self.me.clone();
+            move |_| {
+                if let Some(board) = board.upgrade() {
+                    if board.hover.get() == Some(index) {
+                        board.hover.set(None);
+                    }
+                }
+            }
+        });
+        cell.add_controller(motion);
     }
 }
 
