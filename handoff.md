@@ -47,7 +47,10 @@
    - リリース（2026-12-06）: rpm の材料を作った（mikurabe.spec、scripts/build-rpm.sh、data/ の desktop・metainfo・アイコン）。desktop-file-validate・appstreamcli は通過。2026-12-06 にユーザーが rpm を作って dnf で入れ、アプリ一覧から起動できた（v0.1.0 リリース）。作り直しは ▶ に scripts/build-rpm.sh を入れて押す
      - Dots 連携は専用の仕組みを作らず「mikurabe <パス>」を呼ぶだけ（Dots は窓口。どのプロジェクトの画像も開ける）
      - metainfo の URL は https://github.com/ssoranaoki/mikurabe を仮置き。COPR に出す前に vendor のライセンス表記を足す
-   - 次: インストール確認 → 見直し → v0.2 ComfyUI 候補選び。見直し（未決事項・帯の読み込みを別スレッドにするか）→ v0.2 ComfyUI 候補選び
+   - v0.2 ComfyUI 候補選びに着手（2026-12-06）
+     - 決定: 情報は i キーで開け閉めする右の欄、印は mikurabe-marks.json に自動保存、★ の移動はメニューから手動
+     - docs/v0.2.md（設計係）: 実装単位5つ（メタデータ読み → 情報欄 → 印の JSON → 印を付ける → starred/ へ移す）と未決事項9つ
+     - 次: 未決事項を1つずつ聞く（まず「情報欄の見本画像を作らず進めてよいか」）→ 単位1見直し（未決事項・帯の読み込みを別スレッドにするか）→ v0.2 ComfyUI 候補選び
    - 単位4・5・7 の前に決めること: ←→で送る量、副題「9 / 24」の意味、倍率表示の意味、ホイールの役目、HiDPI の等倍、最低バージョン（design.md の未決事項）
    - ビルドに gtk4-devel・libadwaita-devel が要る（2026-12-05 時点で未導入。ユーザーが sudo dnf で入れる）
    - PNG は合計約22MB。git に入れるか（JPEG に縮めるか）は未決なので、まだコミットしていない
