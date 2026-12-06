@@ -1,5 +1,6 @@
 mod image_canvas;
 mod input;
+mod layout;
 mod sync;
 mod view_state;
 mod window;

@@ -1,5 +1,5 @@
 //! 窓の骨組み。上のバーの部品は置くだけで、まだ動かない（単位1）。
-//! 引数で渡した画像を 2×2 で並べる（単位3）。
+//! 引数で渡した画像を並べる（単位3）。1×2・1×3・2×2・3×3 の切りかえは単位6。
 //! ズーム・移動の同期と 1:1 の切りかえは sync.rs（単位4・5）。
 
 use std::cell::RefCell;
@@ -9,16 +9,10 @@ use adw::prelude::*;
 use gtk::{gdk, gio};
 
 use crate::image_canvas::ImageCanvas;
+use crate::layout::{self, Layout};
 use crate::sync::ViewSync;
 use crate::view_state::ViewState;
 
-/// グリッド枚数の選択肢。並びは DropDown の位置と同じ。
-const GRID_CHOICES: [&str; 3] = ["1×2", "2×2", "3×3"];
-/// 最初に選んでおくグリッド。切りかえ（単位6）までは 2×2 だけなので、表示もそれに合わせる
-const DEFAULT_GRID: u32 = 1;
-/// 2×2 の行と列
-const GRID_ROWS: usize = 2;
-const GRID_COLUMNS: usize = 2;
 /// マスの間のすき間（論理ピクセル）
 const GRID_SPACING: i32 = 4;
 
@@ -33,13 +27,13 @@ const CSS: &str = "
 }
 ";
 
-/// `files` が空なら空のときの案内を出す。あれば先頭から 2×2 のマスの数まで並べる
+/// `files` が空なら空のときの案内を出す。あれば枚数で決めた並びで、先頭からマスの数まで並べる
 pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWindow {
-    let shown = &files[..files.len().min(GRID_ROWS * GRID_COLUMNS)];
-    let subtitle = if shown.is_empty() {
+    let initial = Layout::default_for_count(files.len());
+    let subtitle = if files.is_empty() {
         "画像なし".to_owned()
     } else {
-        format!("{} 枚", shown.len())
+        layout::subtitle(initial.shown(files.len()), files.len())
     };
     let title = adw::WindowTitle::new("mikurabe", &subtitle);
 
@@ -53,8 +47,9 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     header.pack_start(&prev);
     header.pack_start(&next);
 
-    let grid_choice = gtk::DropDown::from_strings(&GRID_CHOICES);
-    grid_choice.set_selected(DEFAULT_GRID);
+    let labels = Layout::ALL.map(Layout::label);
+    let grid_choice = gtk::DropDown::from_strings(&labels);
+    grid_choice.set_selected(initial.index());
     grid_choice.set_tooltip_text(Some("並べる枚数"));
 
     let one_to_one = gtk::ToggleButton::with_label("1:1");
@@ -80,13 +75,21 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
         .content(&toolbar)
         .build();
 
-    if shown.is_empty() {
+    if files.is_empty() {
         toolbar.set_content(Some(&empty_page()));
     } else {
         // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）
         let view = Rc::new(RefCell::new(ViewState::default()));
         let sync = ViewSync::new(view, &zoom, &one_to_one);
-        toolbar.set_content(Some(&image_grid(shown, &sync)));
+        let gallery = Gallery::new(files, sync.clone(), title);
+        gallery.show(initial);
+        toolbar.set_content(Some(&gallery.grid));
+        // 選ぶと並びを組みかえる。ズームと位置（共有の ViewState）はそのまま
+        grid_choice.connect_selected_notify(move |choice| {
+            if let Some(layout) = Layout::from_index(choice.selected()) {
+                gallery.show(layout);
+            }
+        });
         window.add_controller(sync.shortcuts());
         sync.watch_scale(&window);
     }
@@ -117,66 +120,101 @@ pub fn load_css() {
     );
 }
 
-/// 2×2 のグリッド。マスの大きさはそろえる（homogeneous）
-fn image_grid(files: &[gio::File], sync: &Rc<ViewSync>) -> gtk::Grid {
-    let grid = gtk::Grid::builder()
-        .row_homogeneous(true)
-        .column_homogeneous(true)
-        .row_spacing(GRID_SPACING)
-        .column_spacing(GRID_SPACING)
-        .margin_start(GRID_SPACING)
-        .margin_end(GRID_SPACING)
-        .margin_top(GRID_SPACING)
-        .margin_bottom(GRID_SPACING)
-        .build();
-    for index in 0..GRID_ROWS * GRID_COLUMNS {
-        let cell = match files.get(index) {
-            Some(file) => image_cell(file, sync),
-            // 枚数がマスより少ないときは空きマスにして、2×2 の並びを崩さない
-            None => gtk::Overlay::new(),
-        };
-        cell.set_hexpand(true);
-        cell.set_vexpand(true);
-        grid.attach(
-            &cell,
-            (index % GRID_COLUMNS) as i32,
-            (index / GRID_COLUMNS) as i32,
-            1,
-            1,
-        );
-    }
-    grid
+/// 渡された画像の全部と、並べる先のグリッド。
+/// 画像は初めて表示するときに読み、読んだ Texture は取っておく（並びを切りかえても読み直さない）
+struct Gallery {
+    files: Vec<gio::File>,
+    textures: RefCell<Vec<Option<Result<gdk::Texture, String>>>>,
+    grid: gtk::Grid,
+    sync: Rc<ViewSync>,
+    title: adw::WindowTitle,
 }
 
-/// 1マス: 絵（読めなければ理由の文字）＋左下にファイル名
-fn image_cell(file: &gio::File, sync: &Rc<ViewSync>) -> gtk::Overlay {
-    let overlay = gtk::Overlay::new();
-    match load_texture(file) {
-        Ok(texture) => {
-            let canvas = ImageCanvas::new(texture, sync.view());
-            sync.attach(&canvas);
-            overlay.set_child(Some(&canvas));
-        }
-        Err(message) => {
-            let label = gtk::Label::new(Some(&format!("読めません\n{message}")));
-            label.set_wrap(true);
-            label.set_justify(gtk::Justification::Center);
-            label.add_css_class("error");
-            overlay.set_child(Some(&label));
-        }
+impl Gallery {
+    fn new(files: &[gio::File], sync: Rc<ViewSync>, title: adw::WindowTitle) -> Rc<Self> {
+        // マスの大きさはそろえる（homogeneous）
+        let grid = gtk::Grid::builder()
+            .row_homogeneous(true)
+            .column_homogeneous(true)
+            .row_spacing(GRID_SPACING)
+            .column_spacing(GRID_SPACING)
+            .margin_start(GRID_SPACING)
+            .margin_end(GRID_SPACING)
+            .margin_top(GRID_SPACING)
+            .margin_bottom(GRID_SPACING)
+            .build();
+        Rc::new(Self {
+            files: files.to_vec(),
+            textures: RefCell::new(vec![None; files.len()]),
+            grid,
+            sync,
+            title,
+        })
     }
 
-    let name = file
-        .basename()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| file.uri().to_string());
-    let label = gtk::Label::new(Some(&name));
-    label.set_halign(gtk::Align::Start);
-    label.set_valign(gtk::Align::End);
-    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    label.add_css_class("mikurabe-filename");
-    overlay.add_overlay(&label);
-    overlay
+    /// グリッドを `layout` で組みなおす。古いマスは同期から外して捨て、先頭から表示する
+    fn show(&self, layout: Layout) {
+        self.sync.clear_canvases();
+        while let Some(old) = self.grid.first_child() {
+            self.grid.remove(&old);
+        }
+        for index in 0..layout.cells() {
+            let cell = if index < self.files.len() {
+                self.image_cell(index)
+            } else {
+                // 枚数がマスより少ないときは空きマスにして、並びを崩さない
+                gtk::Overlay::new()
+            };
+            cell.set_hexpand(true);
+            cell.set_vexpand(true);
+            let (row, column) = layout.position(index);
+            self.grid.attach(&cell, column as i32, row as i32, 1, 1);
+        }
+        self.title.set_subtitle(&layout::subtitle(
+            layout.shown(self.files.len()),
+            self.files.len(),
+        ));
+    }
+
+    /// `index` 番目の画像の Texture（なければ読んで取っておく）
+    fn texture(&self, index: usize) -> Result<gdk::Texture, String> {
+        let mut textures = self.textures.borrow_mut();
+        textures[index]
+            .get_or_insert_with(|| load_texture(&self.files[index]))
+            .clone()
+    }
+
+    /// 1マス: 絵（読めなければ理由の文字）＋左下にファイル名
+    fn image_cell(&self, index: usize) -> gtk::Overlay {
+        let file = &self.files[index];
+        let overlay = gtk::Overlay::new();
+        match self.texture(index) {
+            Ok(texture) => {
+                let canvas = ImageCanvas::new(texture, self.sync.view());
+                self.sync.attach(&canvas);
+                overlay.set_child(Some(&canvas));
+            }
+            Err(message) => {
+                let label = gtk::Label::new(Some(&format!("読めません\n{message}")));
+                label.set_wrap(true);
+                label.set_justify(gtk::Justification::Center);
+                label.add_css_class("error");
+                overlay.set_child(Some(&label));
+            }
+        }
+
+        let name = file
+            .basename()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| file.uri().to_string());
+        let label = gtk::Label::new(Some(&name));
+        label.set_halign(gtk::Align::Start);
+        label.set_valign(gtk::Align::End);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        label.add_css_class("mikurabe-filename");
+        overlay.add_overlay(&label);
+        overlay
+    }
 }
 
 /// 同期で読む（重ければ別スレッドへ移す単位を足す。mvp.md）

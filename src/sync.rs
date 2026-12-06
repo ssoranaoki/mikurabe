@@ -108,6 +108,12 @@ impl ViewSync {
         }
     }
 
+    /// 登録済みのマスを全部外す。グリッドを組みかえるとき、古いマスを捨てる前に呼ぶ
+    /// （操作の closure はマスと一緒に捨てられるので、ここの弱い参照を消せば古いマスは残らない）
+    pub fn clear_canvases(&self) {
+        self.canvases.borrow_mut().clear();
+    }
+
     /// マスを同期に加え、ホイール・ドラッグ・ピンチの操作を付ける
     pub fn attach(self: &Rc<Self>, canvas: &ImageCanvas) {
         self.canvases.borrow_mut().push(canvas.downgrade());
