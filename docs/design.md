@@ -124,7 +124,7 @@ ViewState（案）
 | EXIF | kamadak-exif | https://docs.rs/kamadak-exif/latest/exif/ |
 | 差分表示 | GtkGLArea／シェーダ | https://docs.gtk.org/gtk4/class.GLArea.html |
 | 依存のライセンス確認 | cargo-deny | https://embarkstudios.github.io/cargo-deny/ |
-| 配布 | 最初 COPR、あとで Flathub | https://docs.pagure.org/copr.copr/ ・ https://docs.flathub.org/ |
+| 配布 | 最初 COPR、あとで Flathub。rpm は `scripts/build-rpm.sh` で作る（`mikurabe.spec`＋cargo vendor） | https://docs.pagure.org/copr.copr/ ・ https://docs.flathub.org/ |
 
 - gtk4-rs・libadwaita-rs は、コードを書く前に公式ドキュメントで今の API を確かめる
 - png クレート（0.18.1 で確認）では、tEXt は `Info::uncompressed_latin1_text`、zTXt は `compressed_latin1_text`、iTXt は `utf8_text` に入る。ComfyUI がどれで書くかは実物で確かめる

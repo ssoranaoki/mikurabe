@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=mikurabe
+GenericName=Image Comparison Viewer
+Comment=複数の画像を並べ、ズーム・移動を同期して見比べる
+Exec=mikurabe %U
+Icon=io.github.ssoranaoki.Mikurabe
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/webp;image/gif;image/bmp;image/tiff;image/avif;image/jxl;inode/directory;
+StartupNotify=true

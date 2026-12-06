@@ -1,1 +1,7 @@
 /target
+
+# rpm
+/vendor
+/rpmbuild
+*.rpm
+*.src.rpm

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ssoranaoki.Mikurabe</id>
+  <name>mikurabe</name>
+  <summary>Image comparison viewer with synchronized zoom and pan</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.ssoranaoki">
+    <name>ssoranaoki</name>
+  </developer>
+  <description>
+    <p>mikurabe lays out several images side by side and keeps their zoom and position in sync, so you can compare them closely.</p>
+    <p>Open files or a folder by drag and drop, from the command line, or with Ctrl+O. Double-click an image to see it full size.</p>
+  </description>
+  <launchable type="desktop-id">io.github.ssoranaoki.Mikurabe.desktop</launchable>
+  <url type="homepage">https://github.com/ssoranaoki/mikurabe</url>
+  <categories>
+    <category>Graphics</category>
+    <category>Viewer</category>
+  </categories>
+  <provides>
+    <binary>mikurabe</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-06"/>
+  </releases>
+</component>

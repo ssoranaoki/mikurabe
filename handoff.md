@@ -44,7 +44,10 @@
    - 単位9 の不具合（D&D などが無反応）: Viewer がすぐ消えていた。connect_close_request で保持して直した（2026-12-06）
    - 追加「1枚をじっくり見る」: マスをダブルクリック／Enter でその1枚だけ、ダブルクリック／Esc で戻る。Layout::Single、戻り先は Pager が覚える。test 55本通過（2026-12-06）。ユーザー確認待ち
    - 1枚表示と D&D: ユーザー確認 OK → **v0.1 MVP 完成（2026-12-06）**
-   - 次: 見直し（どれから片付けるかをユーザーが選ぶ）→ v0.2 ComfyUI 候補選び。見直し（未決事項・帯の読み込みを別スレッドにするか）→ v0.2 ComfyUI 候補選び
+   - リリース（2026-12-06）: rpm の材料を作った（mikurabe.spec、scripts/build-rpm.sh、data/ の desktop・metainfo・アイコン）。desktop-file-validate・appstreamcli は通過。rpm のビルドと dnf install はユーザー待ち
+     - Dots 連携は専用の仕組みを作らず「mikurabe <パス>」を呼ぶだけ（Dots は窓口。どのプロジェクトの画像も開ける）
+     - metainfo の URL は https://github.com/ssoranaoki/mikurabe を仮置き。COPR に出す前に vendor のライセンス表記を足す
+   - 次: インストール確認 → 見直し → v0.2 ComfyUI 候補選び。見直し（未決事項・帯の読み込みを別スレッドにするか）→ v0.2 ComfyUI 候補選び
    - 単位4・5・7 の前に決めること: ←→で送る量、副題「9 / 24」の意味、倍率表示の意味、ホイールの役目、HiDPI の等倍、最低バージョン（design.md の未決事項）
    - ビルドに gtk4-devel・libadwaita-devel が要る（2026-12-05 時点で未導入。ユーザーが sudo dnf で入れる）
    - PNG は合計約22MB。git に入れるか（JPEG に縮めるか）は未決なので、まだコミットしていない
