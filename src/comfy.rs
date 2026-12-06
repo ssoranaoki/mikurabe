@@ -36,6 +36,7 @@ impl ComfyMeta {
     pub fn negative(&self) -> Option<&str> {
         self.negatives.first().map(String::as_str)
     }
+    #[allow(dead_code)] // examples/meta.rs とテストが使う（アプリ本体は models を直接読む）
     pub fn model(&self) -> Option<&str> {
         self.models.first().map(String::as_str)
     }
@@ -59,7 +60,8 @@ impl ComfyMeta {
         out
     }
 
-    /// `prompt` の JSON 文字列から作る
+    /// `prompt` の JSON 文字列から作る（テスト用）
+    #[cfg(test)]
     pub fn from_prompt_json(json: &str) -> ComfyMeta {
         let mut out = ComfyMeta {
             source_keys: vec!["prompt".to_string()],

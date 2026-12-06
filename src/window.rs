@@ -10,8 +10,10 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use crate::comfy::ComfyMeta;
 use crate::gallery::Pager;
 use crate::image_canvas::ImageCanvas;
+use crate::info_panel::{Body, Head, InfoPanel};
 use crate::layout::Layout;
 use crate::source;
 use crate::sync::ViewSync;
@@ -29,6 +31,12 @@ const CSS: &str = "
     padding: 2px 8px;
     border-radius: 4px;
     margin: 6px;
+}
+
+/* 情報欄の対象のマスの枠。画像の上に重ね、マウスは通す */
+.mikurabe-target {
+    border: 2px solid @accent_bg_color;
+    border-radius: 6px;
 }
 
 /* サムネイルの帯。範囲に入る項目の枠をつなげて、1つの青い角丸の枠に見せる */
@@ -87,13 +95,28 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     zoom.set_tooltip_text(Some("倍率"));
     zoom.set_menu_model(Some(&zoom_menu()));
 
-    // pack_end は右端から順に置くので、見本の左→右（枚数・1:1・倍率）の逆に入れる
+    // 情報欄の開け閉め（i キーと同じ）。欄の show-sidebar と結ぶ
+    let info_toggle = gtk::ToggleButton::new();
+    info_toggle.set_icon_name("sidebar-show-right-symbolic");
+    info_toggle.set_tooltip_text(Some("情報（i）"));
+    let panel = InfoPanel::new();
+    panel
+        .split_view()
+        .bind_property("show-sidebar", &info_toggle, "active")
+        .bidirectional()
+        .sync_create()
+        .build();
+
+    // pack_end は右端から順に置くので、見本の左→右（枚数・1:1・倍率・情報）の逆に入れる
+    header.pack_end(&info_toggle);
     header.pack_end(&zoom);
     header.pack_end(&one_to_one);
     header.pack_end(&grid_choice);
 
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    // 中身（グリッドや案内）は、情報欄の OverlaySplitView の content に入れかえる
+    toolbar.set_content(Some(panel.split_view()));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("mikurabe")
@@ -101,6 +124,13 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
         .default_height(860)
         .content(&toolbar)
         .build();
+
+    // 狭い窓では欄をグリッドの横に並べず、上に重ねて出す
+    if let Ok(condition) = adw::BreakpointCondition::parse("max-width: 720sp") {
+        let breakpoint = adw::Breakpoint::new(condition);
+        breakpoint.add_setters(&[(panel.split_view(), "collapsed", true)]);
+        window.add_breakpoint(breakpoint);
+    }
 
     // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）。窓の間ずっと同じものを使い、開くたびに Fit へ戻す
     let sync = ViewSync::new(
@@ -116,7 +146,17 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
         next,
         grid_choice,
         sync,
+        panel,
         board: RefCell::new(None),
+    });
+    // 欄が開いたら、いまの対象の情報を出す（閉じている間は読まない）
+    viewer.panel.connect_open_changed({
+        let viewer = Rc::downgrade(&viewer);
+        move |open| {
+            if let (true, Some(board)) = (open, viewer.upgrade().and_then(|v| v.board())) {
+                board.refresh_info();
+            }
+        }
     });
 
     // closure は Viewer を弱い参照で持つ（Viewer が部品を持つので、輪を作らない）
@@ -140,6 +180,7 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     window.add_controller(page_shortcuts(&viewer));
     window.add_controller(open_shortcuts(&viewer));
     window.add_controller(single_shortcuts(&viewer));
+    window.add_controller(info_shortcuts(&viewer));
     window.add_controller(viewer.sync.shortcuts());
     window.add_controller(drop_target(&viewer));
     viewer.sync.watch_scale(&window);
@@ -181,6 +222,8 @@ struct Viewer {
     next: gtk::Button,
     grid_choice: gtk::DropDown,
     sync: Rc<ViewSync>,
+    /// 右の情報欄（窓の間ずっと同じもの。中身のグリッドだけ入れかえる）
+    panel: Rc<InfoPanel>,
     board: RefCell<Option<Rc<Board>>>,
 }
 
@@ -223,10 +266,11 @@ impl Viewer {
             &self.prev,
             &self.next,
             strip,
+            self.panel.clone(),
         );
         board.grid_choice.set(Some(&self.grid_choice));
+        self.panel.set_content(Some(&board.grid));
         board.rebuild();
-        self.toolbar.set_content(Some(&board.grid));
         if let Some(strip) = &board.strip {
             self.toolbar.add_bottom_bar(strip.widget());
             strip.connect_pick({
@@ -258,7 +302,8 @@ impl Viewer {
                  別の画像やフォルダをドロップするか、Ctrl+O で開きなおせます",
             )
         };
-        self.toolbar.set_content(Some(&page));
+        self.panel.set_content(Some(&page));
+        self.panel.clear();
     }
 
     /// ファイル選択の窓を出す。`folders` ならフォルダ（複数）、そうでなければ画像ファイル（複数）。
@@ -410,6 +455,23 @@ fn single_shortcuts(viewer: &Rc<Viewer>) -> gtk::ShortcutController {
     controller
 }
 
+/// i（情報欄の開け閉め）。ほかの操作と同じく通常の順で受ける
+fn info_shortcuts(viewer: &Rc<Viewer>) -> gtk::ShortcutController {
+    let controller = gtk::ShortcutController::new();
+    let viewer = Rc::downgrade(viewer);
+    let action = gtk::CallbackAction::new(move |_, _| {
+        if let Some(viewer) = viewer.upgrade() {
+            viewer.panel.toggle();
+        }
+        glib::Propagation::Stop
+    });
+    controller.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("i"),
+        Some(action),
+    ));
+    controller
+}
+
 /// Pager の prev／next
 type PageStep = fn(&mut Pager) -> bool;
 
@@ -436,6 +498,14 @@ fn page_shortcuts(viewer: &Rc<Viewer>) -> gtk::ShortcutController {
     controller
 }
 
+/// 画像1枚分のメタデータの読み込み状態
+#[derive(Clone)]
+enum InfoState {
+    NotLoaded,
+    Loading,
+    Ready(Body),
+}
+
 /// 渡された画像の全部と、並べる先のグリッド。
 /// 画像は初めて表示するときに読み、読んだ Texture は取っておく（並びを切りかえても送っても読み直さない）。
 /// どこを表示しているかは `pager`（GTK なし）が持つ
@@ -452,6 +522,14 @@ struct Board {
     me: Weak<Board>,
     /// マウスが乗っているマスの画像の番号（Enter で1枚にするマスを決める）
     hover: Cell<Option<usize>>,
+    /// 情報欄の対象＝最後にマウスを乗せたマスの画像の番号。マウスが出ても残す。
+    /// 表示中のページに無いときは先頭のマス（`target_index`）
+    target: Cell<Option<usize>>,
+    /// 今のマスの枠（画像の番号, 枠の部品）。対象のマスだけ見せる
+    frames: RefCell<Vec<(usize, gtk::Box)>>,
+    /// 情報欄と、画像ごとのメタデータ（読んだら取っておく）
+    panel: Rc<InfoPanel>,
+    infos: RefCell<Vec<InfoState>>,
     /// 並べ方の DropDown。並びが変わったら表示を合わせる（Viewer が持つ。弱い参照）
     grid_choice: glib::WeakRef<gtk::DropDown>,
     // ボタンの closure が Board を持つので、こちらからは弱い参照にして輪を作らない
@@ -460,6 +538,7 @@ struct Board {
 }
 
 impl Board {
+    #[allow(clippy::too_many_arguments)] // Viewer が持つ部品を渡すだけ
     fn new(
         files: &[gio::File],
         layout: Layout,
@@ -468,6 +547,7 @@ impl Board {
         prev: &gtk::Button,
         next: &gtk::Button,
         strip: Option<Strip>,
+        panel: Rc<InfoPanel>,
     ) -> Rc<Self> {
         // マスの大きさはそろえる（homogeneous）
         let grid = gtk::Grid::builder()
@@ -490,6 +570,10 @@ impl Board {
             strip,
             me: me.clone(),
             hover: Cell::new(None),
+            target: Cell::new(None),
+            frames: RefCell::new(Vec::new()),
+            panel,
+            infos: RefCell::new(vec![InfoState::NotLoaded; files.len()]),
             grid_choice: glib::WeakRef::new(),
             prev: prev.downgrade(),
             next: next.downgrade(),
@@ -562,6 +646,7 @@ impl Board {
         let shown = pager.range();
         self.sync.clear_canvases();
         self.hover.set(None);
+        self.frames.borrow_mut().clear();
         while let Some(old) = self.grid.first_child() {
             self.grid.remove(&old);
         }
@@ -591,6 +676,80 @@ impl Board {
         if let Some(button) = self.next.upgrade() {
             button.set_sensitive(pager.can_next());
         }
+        self.sync_target();
+    }
+
+    /// 情報欄の対象の画像の番号。最後に乗せたマスが表示中にあればそれ、なければ先頭のマス
+    fn target_index(&self) -> usize {
+        let shown = self.pager.borrow().range();
+        self.target
+            .get()
+            .filter(|index| shown.contains(index))
+            .unwrap_or(shown.start)
+    }
+
+    /// 対象のマスの枠を合わせ、情報欄を更新する
+    fn sync_target(&self) {
+        let target = self.target_index();
+        for (index, frame) in self.frames.borrow().iter() {
+            frame.set_visible(*index == target);
+        }
+        self.refresh_info();
+    }
+
+    /// 対象の画像の情報を欄に出す。欄が閉じているときは何もしない（読まない）。
+    /// 初めての画像は「読み込み中…」を出し、別スレッドで読む。読んだものは取っておく
+    fn refresh_info(&self) {
+        if !self.panel.is_open() {
+            return;
+        }
+        let index = self.target_index();
+        let file = &self.files[index];
+        let head = Head {
+            name: file
+                .basename()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| file.uri().to_string()),
+            dimensions: self
+                .texture(index)
+                .ok()
+                .map(|texture| (texture.width(), texture.height())),
+        };
+        let state = self.infos.borrow()[index].clone();
+        match state {
+            InfoState::Ready(body) => self.panel.show(&head, Some(&body)),
+            InfoState::Loading => self.panel.show(&head, None),
+            InfoState::NotLoaded => {
+                self.panel.show(&head, None);
+                self.load_info(index);
+            }
+        }
+    }
+
+    /// 窓のスレッドを止めないよう、ファイルサイズとメタデータは別スレッドで読む
+    fn load_info(&self, index: usize) {
+        let Some(path) = self.files[index].path() else {
+            self.infos.borrow_mut()[index] = InfoState::Ready(Body::default());
+            self.refresh_info();
+            return;
+        };
+        self.infos.borrow_mut()[index] = InfoState::Loading;
+        let board = self.me.clone();
+        glib::spawn_future_local(async move {
+            let body = gio::spawn_blocking(move || Body {
+                size: std::fs::metadata(&path).ok().map(|m| m.len()),
+                comfy: ComfyMeta::read(&path),
+            })
+            .await
+            .unwrap_or_default();
+            // 読んでいる間に開きなおされていたら Board は無い
+            if let Some(board) = board.upgrade() {
+                board.infos.borrow_mut()[index] = InfoState::Ready(body);
+                if board.target_index() == index {
+                    board.refresh_info();
+                }
+            }
+        });
     }
 
     /// `index` 番目の画像の Texture（なければ読んで取っておく）
@@ -630,6 +789,13 @@ impl Board {
         label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         label.add_css_class("mikurabe-filename");
         overlay.add_overlay(&label);
+        // 対象のマスの枠（マウスは通す）
+        let frame = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        frame.add_css_class("mikurabe-target");
+        frame.set_can_target(false);
+        frame.set_visible(false);
+        overlay.add_overlay(&frame);
+        self.frames.borrow_mut().push((index, frame));
         self.add_single_gestures(&overlay, index);
         overlay
     }
@@ -662,6 +828,9 @@ impl Board {
             move |_, _, _| {
                 if let Some(board) = board.upgrade() {
                     board.hover.set(Some(index));
+                    if board.target.replace(Some(index)) != Some(index) {
+                        board.sync_target();
+                    }
                 }
             }
         });
