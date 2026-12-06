@@ -1,7 +1,12 @@
+// comfy・meta は v0.2 単位2（情報欄）から使う。それまでは未使用
+#[allow(dead_code)]
+mod comfy;
 mod gallery;
 mod image_canvas;
 mod input;
 mod layout;
+#[allow(dead_code)]
+mod meta;
 mod source;
 mod sync;
 mod thumbnails;
