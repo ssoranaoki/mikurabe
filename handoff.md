@@ -52,7 +52,7 @@
      - docs/v0.2.md（設計係）: 実装単位5つ（メタデータ読み → 情報欄 → 印の JSON → 印を付ける → starred/ へ移す）と未決事項9つ
      - 情報欄の見本は見本②を元に作らない（決定）
      - 単位1「メタデータを読む」: src/meta.rs（PNG テキスト）＋ src/comfy.rs（グラフをたどる）＋ examples/meta.rs。test 77本通過。依存 png 0.18.1・serde_json 1.0.154（MIT/Apache）（2026-12-06）
-       - 実物は Comfy Cloud の出力のみ確認。KSampler 系の実物 PNG は未確認（ユーザーに手元の PNG を聞く）
+       - Comfy Cloud の API ノードの出力に加え、KSampler 系も実物で確認済み（docs/samples/ksampler の3枚、SDXL・seed 1001〜1003、2026-12-06）
      - 次: 単位2「右の情報欄（i キー）」見直し（未決事項・帯の読み込みを別スレッドにするか）→ v0.2 ComfyUI 候補選び
    - 単位4・5・7 の前に決めること: ←→で送る量、副題「9 / 24」の意味、倍率表示の意味、ホイールの役目、HiDPI の等倍、最低バージョン（design.md の未決事項）
    - ビルドに gtk4-devel・libadwaita-devel が要る（2026-12-05 時点で未導入。ユーザーが sudo dnf で入れる）
