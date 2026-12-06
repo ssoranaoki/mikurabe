@@ -1,5 +1,5 @@
 Name:           mikurabe
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Image comparison viewer with synchronized zoom and pan
 
@@ -63,5 +63,8 @@ appstreamcli validate --no-net %{buildroot}%{_metainfodir}/io.github.ssoranaoki.
 %{_datadir}/icons/hicolor/symbolic/apps/io.github.ssoranaoki.Mikurabe-symbolic.svg
 
 %changelog
+* Sun Dec 06 2026 ssoranaoki <75925354+ssoranaoki@users.noreply.github.com> - 0.2.0-1
+- ComfyUI の候補選び: シード・プロンプトの情報欄、★・× の印と JSON、starred/ へ移す
+
 * Sun Dec 06 2026 ssoranaoki <75925354+ssoranaoki@users.noreply.github.com> - 0.1.0-1
 - 初版
