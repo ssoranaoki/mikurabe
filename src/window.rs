@@ -142,6 +142,17 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
     window.add_controller(drop_target(&viewer));
     viewer.sync.watch_scale(&window);
 
+    // Viewer を窓が閉じるまで生かす。ほかの closure は弱い参照しか持たないので、ここで1つだけ強く持つ。
+    // （これが無いと build を抜けた時点で Viewer が消え、D&D・Ctrl+O・←→ が何もしなくなる）
+    // 輪にはならない: 窓 → この closure → Viewer → 窓の子の部品（窓そのものは弱い参照）
+    window.connect_close_request({
+        let viewer = Rc::clone(&viewer);
+        move |_| {
+            let _keep_alive = &viewer;
+            glib::Propagation::Proceed
+        }
+    });
+
     let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
     viewer.open(&paths);
     window
