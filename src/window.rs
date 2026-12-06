@@ -1,9 +1,10 @@
 //! 窓の骨組み。上のバーの部品は置くだけで、まだ動かない（単位1）。
-//! 引数で渡した画像を並べる（単位3）。1×2・1×3・2×2・3×3 の切りかえは単位6、←→ で送るのは単位7。
+//! 画像を並べる（単位3）。開く（引数・D&D・Ctrl+O）と窓の中身を入れかえる（単位9、source.rs が一覧を作る）。1×2・1×3・2×2・3×3 の切りかえは単位6、←→ で送るのは単位7。
 //! ズーム・移動の同期と 1:1 の切りかえは sync.rs（単位4・5）。下のサムネイルの帯は thumbnails.rs（単位8）。
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
@@ -11,6 +12,7 @@ use gtk::{gdk, gio, glib};
 use crate::gallery::Pager;
 use crate::image_canvas::ImageCanvas;
 use crate::layout::Layout;
+use crate::source;
 use crate::sync::ViewSync;
 use crate::thumbnails::Strip;
 use crate::view_state::ViewState;
@@ -56,9 +58,9 @@ const CSS: &str = "
 }
 ";
 
-/// `files` が空なら空のときの案内を出す。あれば枚数で決めた並びで、先頭からマスの数まで並べる
+/// 窓を作る。`files` は引数で渡されたもの（ファイルもフォルダも）。空なら案内を出す。
+/// 開くたびに、この窓の中身（Board・帯）を入れかえる（`Viewer::open`）
 pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWindow {
-    let initial = Layout::default_for_count(files.len());
     let title = adw::WindowTitle::new("mikurabe", "画像なし");
 
     let header = adw::HeaderBar::new();
@@ -73,7 +75,7 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
 
     let labels = Layout::ALL.map(Layout::label);
     let grid_choice = gtk::DropDown::from_strings(&labels);
-    grid_choice.set_selected(initial.index());
+    grid_choice.set_selected(Layout::default_for_count(0).index());
     grid_choice.set_tooltip_text(Some("並べる枚数"));
 
     let one_to_one = gtk::ToggleButton::with_label("1:1");
@@ -99,21 +101,115 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
         .content(&toolbar)
         .build();
 
-    if files.is_empty() {
-        prev.set_sensitive(false);
-        next.set_sensitive(false);
-        toolbar.set_content(Some(&empty_page()));
-    } else {
-        // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）
-        let view = Rc::new(RefCell::new(ViewState::default()));
-        let sync = ViewSync::new(view, &zoom, &one_to_one);
+    // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）。窓の間ずっと同じものを使い、開くたびに Fit へ戻す
+    let sync = ViewSync::new(
+        Rc::new(RefCell::new(ViewState::default())),
+        &zoom,
+        &one_to_one,
+    );
+    let viewer = Rc::new(Viewer {
+        window: window.downgrade(),
+        toolbar,
+        title,
+        prev,
+        next,
+        grid_choice,
+        sync,
+        board: RefCell::new(None),
+    });
+
+    // closure は Viewer を弱い参照で持つ（Viewer が部品を持つので、輪を作らない）
+    viewer.grid_choice.connect_selected_notify({
+        let viewer = Rc::downgrade(&viewer);
+        move |choice| {
+            let board = viewer.upgrade().and_then(|viewer| viewer.board());
+            if let (Some(board), Some(layout)) = (board, Layout::from_index(choice.selected())) {
+                board.set_layout(layout);
+            }
+        }
+    });
+    viewer.prev.connect_clicked({
+        let viewer = Rc::downgrade(&viewer);
+        move |_| step_page(&viewer, Pager::prev)
+    });
+    viewer.next.connect_clicked({
+        let viewer = Rc::downgrade(&viewer);
+        move |_| step_page(&viewer, Pager::next)
+    });
+    window.add_controller(page_shortcuts(&viewer));
+    window.add_controller(open_shortcuts(&viewer));
+    window.add_controller(viewer.sync.shortcuts());
+    window.add_controller(drop_target(&viewer));
+    viewer.sync.watch_scale(&window);
+
+    let paths: Vec<PathBuf> = files.iter().filter_map(gio::File::path).collect();
+    viewer.open(&paths);
+    window
+}
+
+/// ←→（とボタン）。いまの Board があれば送る
+fn step_page(viewer: &Weak<Viewer>, step: PageStep) {
+    if let Some(board) = viewer.upgrade().and_then(|viewer| viewer.board()) {
+        board.go(step);
+    }
+}
+
+/// 窓の中身を入れかえる持ち主。上のバーの部品と、いまの Board（なければ案内）を持つ
+struct Viewer {
+    window: glib::WeakRef<adw::ApplicationWindow>,
+    toolbar: adw::ToolbarView,
+    title: adw::WindowTitle,
+    prev: gtk::Button,
+    next: gtk::Button,
+    grid_choice: gtk::DropDown,
+    sync: Rc<ViewSync>,
+    board: RefCell<Option<Rc<Board>>>,
+}
+
+impl Viewer {
+    fn board(&self) -> Option<Rc<Board>> {
+        self.board.borrow().clone()
+    }
+
+    /// `inputs`（ファイルとフォルダ）を開く。いまの一覧は置きかえる（足さない）。
+    /// 表示状態は Fit に戻し、古い Board・帯・マスは捨てる。画像が1枚もなければ理由を出す
+    fn open(self: &Rc<Self>, inputs: &[PathBuf]) {
+        // 古いものを先に外す（並びを選びなおしても、古い Board に通知が行かないように）
+        // （if let の && つなぎは Rust 1.88 から。rust-version 1.85 に合わせて and_then で書く）
+        let old_strip = self
+            .board
+            .take()
+            .and_then(|old| old.strip.as_ref().map(|s| s.widget().clone()));
+        if let Some(strip) = old_strip {
+            self.toolbar.remove(&strip);
+        }
+        self.sync.clear_canvases();
+        self.sync.update_view(ViewState::reset);
+
+        let images = source::collect_images(inputs);
+        if images.is_empty() {
+            self.show_empty(inputs.is_empty());
+            return;
+        }
+        let files: Vec<gio::File> = images.iter().map(gio::File::for_path).collect();
+        let layout = Layout::default_for_count(files.len());
+        self.grid_choice.set_selected(layout.index());
+
         // 1枚以下なら帯は出さない（選ぶものがない）
-        let strip = (files.len() >= 2).then(|| Strip::new(files));
-        let board = Board::new(files, initial, sync.clone(), title, &prev, &next, strip);
+        let strip = (files.len() >= 2).then(|| Strip::new(&files));
+        let board = Board::new(
+            &files,
+            layout,
+            self.sync.clone(),
+            self.title.clone(),
+            &self.prev,
+            &self.next,
+            strip,
+        );
         board.rebuild();
-        toolbar.set_content(Some(&board.grid));
+        self.toolbar.set_content(Some(&board.grid));
         if let Some(strip) = &board.strip {
-            toolbar.add_bottom_bar(strip.widget());
+            self.toolbar.add_bottom_bar(strip.widget());
             strip.connect_pick({
                 let board = Rc::downgrade(&board);
                 move |index| {
@@ -123,37 +219,120 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
                 }
             });
         }
-        // 選ぶと並びを組みかえる。ズームと位置（共有の ViewState）はそのまま
-        grid_choice.connect_selected_notify({
-            let board = Rc::clone(&board);
-            move |choice| {
-                if let Some(layout) = Layout::from_index(choice.selected()) {
-                    board.set_layout(layout);
-                }
-            }
-        });
-        prev.connect_clicked({
-            let board = Rc::clone(&board);
-            move |_| board.go(Pager::prev)
-        });
-        next.connect_clicked({
-            let board = Rc::clone(&board);
-            move |_| board.go(Pager::next)
-        });
-        window.add_controller(page_shortcuts(&board));
-        window.add_controller(sync.shortcuts());
-        sync.watch_scale(&window);
+        self.board.replace(Some(board));
     }
-    window
+
+    /// 何も並べないときの見た目。`nothing_given` は、そもそも何も渡されていないとき（起動直後）
+    fn show_empty(&self, nothing_given: bool) {
+        self.prev.set_sensitive(false);
+        self.next.set_sensitive(false);
+        self.title.set_subtitle("画像なし");
+        let page = if nothing_given {
+            empty_page(
+                "画像を開いてください",
+                "画像やフォルダをここにドロップ、または Ctrl+O（フォルダは Ctrl+Shift+O）",
+            )
+        } else {
+            empty_page(
+                "開ける画像がありませんでした",
+                "フォルダの中に画像がないようです（サブフォルダの中は見ません）。\n\
+                 別の画像やフォルダをドロップするか、Ctrl+O で開きなおせます",
+            )
+        };
+        self.toolbar.set_content(Some(&page));
+    }
+
+    /// ファイル選択の窓を出す。`folders` ならフォルダ（複数）、そうでなければ画像ファイル（複数）。
+    /// GTK のファイル選択は、ファイルとフォルダを1つの窓では選べない
+    fn choose(self: &Rc<Self>, folders: bool) {
+        let dialog = gtk::FileDialog::new();
+        if folders {
+            dialog.set_title("フォルダを開く");
+        } else {
+            dialog.set_title("画像を開く");
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some("画像"));
+            for extension in source::IMAGE_EXTENSIONS {
+                filter.add_suffix(extension);
+            }
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            dialog.set_filters(Some(&filters));
+            dialog.set_default_filter(Some(&filter));
+        }
+        let window = self.window.upgrade();
+        let viewer = Rc::downgrade(self);
+        let done = move |result: Result<gio::ListModel, glib::Error>| {
+            // 取り消し（閉じた・Esc）はエラーで返るので、何もしない
+            let (Ok(list), Some(viewer)) = (result, viewer.upgrade()) else {
+                return;
+            };
+            let paths: Vec<PathBuf> = list
+                .iter::<gio::File>()
+                .filter_map(Result::ok)
+                .filter_map(|file| file.path())
+                .collect();
+            if !paths.is_empty() {
+                viewer.open(&paths);
+            }
+        };
+        if folders {
+            dialog.select_multiple_folders(window.as_ref(), gio::Cancellable::NONE, done);
+        } else {
+            dialog.open_multiple(window.as_ref(), gio::Cancellable::NONE, done);
+        }
+    }
 }
 
-fn empty_page() -> adw::StatusPage {
+/// Ctrl+O（画像ファイル）・Ctrl+Shift+O（フォルダ）
+fn open_shortcuts(viewer: &Rc<Viewer>) -> gtk::ShortcutController {
+    let controller = gtk::ShortcutController::new();
+    controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    for (keys, folders) in [("<Control>o", false), ("<Control><Shift>o", true)] {
+        let viewer = Rc::downgrade(viewer);
+        let action = gtk::CallbackAction::new(move |_, _| {
+            if let Some(viewer) = viewer.upgrade() {
+                viewer.choose(folders);
+            }
+            glib::Propagation::Stop
+        });
+        controller.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string(keys),
+            Some(action),
+        ));
+    }
+    controller
+}
+
+/// 窓へのドロップ（ファイル・フォルダ、複数可）
+fn drop_target(viewer: &Rc<Viewer>) -> gtk::DropTarget {
+    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    let viewer = Rc::downgrade(viewer);
+    target.connect_drop(move |_, value, _, _| {
+        let Ok(list) = value.get::<gdk::FileList>() else {
+            return false;
+        };
+        let paths: Vec<PathBuf> = list.files().iter().filter_map(gio::File::path).collect();
+        if paths.is_empty() {
+            return false;
+        }
+        // 画像を読むのは、ドロップの処理が終わってから
+        let viewer = viewer.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(viewer) = viewer.upgrade() {
+                viewer.open(&paths);
+            }
+        });
+        true
+    });
+    target
+}
+
+fn empty_page(title: &str, description: &str) -> adw::StatusPage {
     let empty = adw::StatusPage::new();
     empty.set_icon_name(Some("image-x-generic-symbolic"));
-    empty.set_title("画像を開いてください");
-    empty.set_description(Some(
-        "ファイルを引数で渡すか、窓にドロップします（ドロップはまだ使えません）",
-    ));
+    empty.set_title(title);
+    empty.set_description(Some(description));
     empty
 }
 
@@ -176,7 +355,7 @@ type PageStep = fn(&mut Pager) -> bool;
 
 /// ←→ のキー。矢印キーが先にフォーカス移動に使われないよう、Capture で先に受ける。
 /// PageUp／PageDown も同じ（案）
-fn page_shortcuts(board: &Rc<Board>) -> gtk::ShortcutController {
+fn page_shortcuts(viewer: &Rc<Viewer>) -> gtk::ShortcutController {
     let controller = gtk::ShortcutController::new();
     controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     let steps: [(&str, PageStep); 2] = [
@@ -184,9 +363,9 @@ fn page_shortcuts(board: &Rc<Board>) -> gtk::ShortcutController {
         ("Right|KP_Right|Page_Down", Pager::next),
     ];
     for (keys, step) in steps {
-        let board = Rc::clone(board);
+        let viewer = Rc::downgrade(viewer);
         let action = gtk::CallbackAction::new(move |_, _| {
-            board.go(step);
+            step_page(&viewer, step);
             glib::Propagation::Stop
         });
         controller.add_shortcut(gtk::Shortcut::new(

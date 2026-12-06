@@ -2,6 +2,7 @@ mod gallery;
 mod image_canvas;
 mod input;
 mod layout;
+mod source;
 mod sync;
 mod thumbnails;
 mod view_state;
