@@ -55,7 +55,11 @@
        - Comfy Cloud の API ノードの出力に加え、KSampler 系も実物で確認済み（docs/samples/ksampler の3枚、SDXL・seed 1001〜1003、2026-12-06）
      - 単位2「右の情報欄（i キー）」: src/info_panel.rs（OverlaySplitView）＋ src/info_text.rs（テスト）＋ window.rs（対象マスの枠・別スレッドで読む）。test 81本通過（2026-12-06）。ユーザー確認待ち
        - window.rs が 870 行。単位4で分割を考える
-     - 次: 単位2の確認 OK → 単位3「印のデータと JSON」見直し（未決事項・帯の読み込みを別スレッドにするか）→ v0.2 ComfyUI 候補選び
+     - 単位2: ユーザー確認 OK
+     - 単位3「印のデータと JSON」: src/marks.rs（GTK なし、テスト14本）＋ examples/marks.rs。test 95本通過（2026-12-06）
+       - 案: 印が0になったら JSON を消す、marked_at を足す、時刻は UTC（Z）、読めない項目は unparsed で書き戻す
+       - marks.rs が 798 行（テスト約280行）。単位4・5で足すなら分ける
+     - 次: 単位4「印を付ける（s・x・マスと帯・自動保存と復元）」。window.rs の分割も一緒に見直し（未決事項・帯の読み込みを別スレッドにするか）→ v0.2 ComfyUI 候補選び
    - 単位4・5・7 の前に決めること: ←→で送る量、副題「9 / 24」の意味、倍率表示の意味、ホイールの役目、HiDPI の等倍、最低バージョン（design.md の未決事項）
    - ビルドに gtk4-devel・libadwaita-devel が要る（2026-12-05 時点で未導入。ユーザーが sudo dnf で入れる）
    - PNG は合計約22MB。git に入れるか（JPEG に縮めるか）は未決なので、まだコミットしていない

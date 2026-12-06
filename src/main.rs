@@ -6,6 +6,7 @@ mod info_panel;
 mod info_text;
 mod input;
 mod layout;
+mod marks;
 mod meta;
 mod source;
 mod sync;
