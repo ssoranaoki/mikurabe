@@ -1,4 +1,5 @@
 //! 画像の一覧のどこを表示しているか（ページの先頭）と、←→ で送る計算（単位7）。
+//! サムネイルの帯の計算（範囲→枠の形、クリック→ページの先頭、帯のスクロール量。単位8）もここに置く。
 //! GTK には依存しない。
 
 use std::ops::Range;
@@ -69,6 +70,20 @@ impl Pager {
         true
     }
 
+    /// 帯の `index` 番目（0 始まり）を押したときのページの先頭の決め方（案）。
+    /// - 今のページに入っている画像なら何もしない（false）。すでに見えているので、ページを動かさない
+    /// - 外の画像なら、その画像を先頭にする。ただし最後のほうで空きマスが出ないよう、
+    ///   最後のページの先頭（全部 − マスの数）で止める。押した画像はどちらでもページに入る
+    ///
+    /// 動かしたら true。範囲の外の番号は何もしない（false）
+    pub fn jump_to(&mut self, index: usize) -> bool {
+        if index >= self.total || self.range().contains(&index) {
+            return false;
+        }
+        self.start = index.min(self.total.saturating_sub(self.layout.cells()));
+        true
+    }
+
     /// 副題の文字。いつも「範囲 / 全部の枚数」の形（案）。
     /// 例: 「10–18 / 24」、1枚だけなら「24 / 24」、全部が1ページなら「1–4 / 4」。0枚なら空
     pub fn subtitle(&self) -> String {
@@ -82,6 +97,45 @@ impl Pager {
         } else {
             format!("{first}–{last} / {}", self.total)
         }
+    }
+}
+
+/// 帯の1項目が、表示中の範囲を囲む枠のどの部分か。
+/// 範囲に入る項目をつなげて、1つの角丸の枠に見せる（左端だけ・右端だけ角丸、間は線なし）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FramePart {
+    Outside,
+    /// 範囲が1枚だけ（左右とも角丸）
+    Only,
+    First,
+    Middle,
+    Last,
+}
+
+pub fn frame_part(range: &Range<usize>, index: usize) -> FramePart {
+    if !range.contains(&index) {
+        return FramePart::Outside;
+    }
+    match (index == range.start, index + 1 == range.end) {
+        (true, true) => FramePart::Only,
+        (true, false) => FramePart::First,
+        (false, true) => FramePart::Last,
+        (false, false) => FramePart::Middle,
+    }
+}
+
+/// 帯をどこまでスクロールすれば `range` が見えるか。
+/// `current` は今のスクロール位置、`page` は見えている幅、`pitch` は項目1つの幅（どれも同じ単位）。
+/// すでに全部見えていれば動かさない。入りきらないときは範囲の左端（先頭）を優先して見せる
+pub fn scroll_offset(current: f64, page: f64, pitch: f64, range: &Range<usize>) -> f64 {
+    let left = range.start as f64 * pitch;
+    let right = range.end as f64 * pitch;
+    if left < current {
+        left
+    } else if right > current + page {
+        (right - page).min(left).max(0.0)
+    } else {
+        current
     }
 }
 
@@ -191,5 +245,70 @@ mod tests {
         assert_eq!(Pager::new(4, Layout::TwoByTwo).subtitle(), "1–4 / 4");
         assert_eq!(Pager::new(1, Layout::OneByTwo).subtitle(), "1 / 1");
         assert_eq!(Pager::new(0, Layout::OneByTwo).subtitle(), "");
+    }
+
+    #[test]
+    fn frame_parts_join_into_one_frame() {
+        let r = 3..6;
+        assert_eq!(frame_part(&r, 2), FramePart::Outside);
+        assert_eq!(frame_part(&r, 3), FramePart::First);
+        assert_eq!(frame_part(&r, 4), FramePart::Middle);
+        assert_eq!(frame_part(&r, 5), FramePart::Last);
+        assert_eq!(frame_part(&r, 6), FramePart::Outside);
+        assert_eq!(frame_part(&(7..8), 7), FramePart::Only);
+        assert_eq!(frame_part(&(0..0), 0), FramePart::Outside);
+    }
+
+    #[test]
+    fn jump_to_keeps_page_when_image_is_visible() {
+        let mut p = Pager::new(24, Layout::ThreeByThree);
+        assert!(!p.jump_to(5));
+        assert_eq!(p.range(), 0..9);
+        assert!(!p.jump_to(24));
+        assert_eq!(p.range(), 0..9);
+    }
+
+    #[test]
+    fn jump_to_puts_clicked_image_first() {
+        let mut p = Pager::new(24, Layout::ThreeByThree);
+        assert!(p.jump_to(10));
+        assert_eq!(p.range(), 10..19);
+        assert_eq!(p.subtitle(), "11–19 / 24");
+        // 先頭が倍数でなくても、その先は先頭から数えて送る
+        assert!(p.next());
+        assert_eq!(p.range(), 19..24);
+        // 前へも 0 より前には行かない
+        assert!(p.jump_to(0));
+        assert_eq!(p.range(), 0..9);
+    }
+
+    #[test]
+    fn jump_to_near_end_fills_last_page() {
+        let mut p = Pager::new(24, Layout::ThreeByThree);
+        assert!(p.jump_to(22));
+        assert_eq!(p.range(), 15..24);
+        assert!(p.range().contains(&22));
+        assert!(!p.can_next());
+        // 全部がマスに入る枚数なら先頭は 0 のまま
+        let mut small = Pager::new(5, Layout::OneByTwo);
+        assert!(small.jump_to(4));
+        assert_eq!(small.range(), 3..5);
+        let mut fewer = Pager::new(4, Layout::ThreeByThree);
+        assert!(!fewer.jump_to(3));
+    }
+
+    #[test]
+    fn scroll_offset_shows_range() {
+        // 項目幅 100、見える幅 500（5項目）
+        // すでに見えている → 動かさない
+        assert_eq!(scroll_offset(0.0, 500.0, 100.0, &(0..3)), 0.0);
+        // 右に外れている → 範囲の右端が見えるところまで
+        assert_eq!(scroll_offset(0.0, 500.0, 100.0, &(6..9)), 400.0);
+        // 左に外れている → 範囲の左端に合わせる
+        assert_eq!(scroll_offset(900.0, 500.0, 100.0, &(2..5)), 200.0);
+        // 入りきらない範囲は先頭を優先
+        assert_eq!(scroll_offset(0.0, 500.0, 100.0, &(10..19)), 1000.0);
+        // 負にならない
+        assert_eq!(scroll_offset(0.0, 500.0, 100.0, &(0..0)), 0.0);
     }
 }

@@ -1,6 +1,6 @@
 //! 窓の骨組み。上のバーの部品は置くだけで、まだ動かない（単位1）。
 //! 引数で渡した画像を並べる（単位3）。1×2・1×3・2×2・3×3 の切りかえは単位6、←→ で送るのは単位7。
-//! ズーム・移動の同期と 1:1 の切りかえは sync.rs（単位4・5）。
+//! ズーム・移動の同期と 1:1 の切りかえは sync.rs（単位4・5）。下のサムネイルの帯は thumbnails.rs（単位8）。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,6 +12,7 @@ use crate::gallery::Pager;
 use crate::image_canvas::ImageCanvas;
 use crate::layout::Layout;
 use crate::sync::ViewSync;
+use crate::thumbnails::Strip;
 use crate::view_state::ViewState;
 
 /// マスの間のすき間（論理ピクセル）
@@ -25,6 +26,33 @@ const CSS: &str = "
     padding: 2px 8px;
     border-radius: 4px;
     margin: 6px;
+}
+
+/* サムネイルの帯。範囲に入る項目の枠をつなげて、1つの青い角丸の枠に見せる */
+.mikurabe-strip {
+    background: none;
+}
+.mikurabe-strip > row {
+    padding: 0;
+    background: none;
+}
+.mikurabe-thumb {
+    border: 2px solid transparent;
+    padding: 6px 4px 2px 4px;
+}
+.mikurabe-thumb.in-range {
+    border-top-color: @accent_bg_color;
+    border-bottom-color: @accent_bg_color;
+}
+.mikurabe-thumb.range-first {
+    border-left-color: @accent_bg_color;
+    border-top-left-radius: 12px;
+    border-bottom-left-radius: 12px;
+}
+.mikurabe-thumb.range-last {
+    border-right-color: @accent_bg_color;
+    border-top-right-radius: 12px;
+    border-bottom-right-radius: 12px;
 }
 ";
 
@@ -79,9 +107,22 @@ pub fn build(app: &adw::Application, files: &[gio::File]) -> adw::ApplicationWin
         // 全マスで共有する表示状態は1つだけ（mvp.md「同期の核」）
         let view = Rc::new(RefCell::new(ViewState::default()));
         let sync = ViewSync::new(view, &zoom, &one_to_one);
-        let board = Board::new(files, initial, sync.clone(), title, &prev, &next);
+        // 1枚以下なら帯は出さない（選ぶものがない）
+        let strip = (files.len() >= 2).then(|| Strip::new(files));
+        let board = Board::new(files, initial, sync.clone(), title, &prev, &next, strip);
         board.rebuild();
         toolbar.set_content(Some(&board.grid));
+        if let Some(strip) = &board.strip {
+            toolbar.add_bottom_bar(strip.widget());
+            strip.connect_pick({
+                let board = Rc::downgrade(&board);
+                move |index| {
+                    if let Some(board) = board.upgrade() {
+                        board.jump_to(index);
+                    }
+                }
+            });
+        }
         // 選ぶと並びを組みかえる。ズームと位置（共有の ViewState）はそのまま
         grid_choice.connect_selected_notify({
             let board = Rc::clone(&board);
@@ -166,6 +207,8 @@ struct Board {
     grid: gtk::Grid,
     sync: Rc<ViewSync>,
     title: adw::WindowTitle,
+    /// 下の帯（画像が2枚以上のとき）
+    strip: Option<Strip>,
     // ボタンの closure が Board を持つので、こちらからは弱い参照にして輪を作らない
     prev: glib::WeakRef<gtk::Button>,
     next: glib::WeakRef<gtk::Button>,
@@ -179,6 +222,7 @@ impl Board {
         title: adw::WindowTitle,
         prev: &gtk::Button,
         next: &gtk::Button,
+        strip: Option<Strip>,
     ) -> Rc<Self> {
         // マスの大きさはそろえる（homogeneous）
         let grid = gtk::Grid::builder()
@@ -198,6 +242,7 @@ impl Board {
             grid,
             sync,
             title,
+            strip,
             prev: prev.downgrade(),
             next: next.downgrade(),
         })
@@ -212,6 +257,14 @@ impl Board {
     /// ←→。端では何もしない（ボタンも押せない見た目になっている）
     fn go(&self, step: PageStep) {
         let moved = step(&mut self.pager.borrow_mut());
+        if moved {
+            self.rebuild();
+        }
+    }
+
+    /// 帯の絵を押したとき。その画像を含むページへ（Pager の jump_to）
+    fn jump_to(&self, index: usize) {
+        let moved = self.pager.borrow_mut().jump_to(index);
         if moved {
             self.rebuild();
         }
@@ -242,6 +295,9 @@ impl Board {
             self.grid.attach(&cell, column as i32, row as i32, 1, 1);
         }
         self.title.set_subtitle(&pager.subtitle());
+        if let Some(strip) = &self.strip {
+            strip.set_range(shown);
+        }
         if let Some(button) = self.prev.upgrade() {
             button.set_sensitive(pager.can_prev());
         }

@@ -3,6 +3,7 @@ mod image_canvas;
 mod input;
 mod layout;
 mod sync;
+mod thumbnails;
 mod view_state;
 mod window;
 
