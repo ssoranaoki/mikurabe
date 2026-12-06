@@ -1,3 +1,4 @@
+mod gallery;
 mod image_canvas;
 mod input;
 mod layout;

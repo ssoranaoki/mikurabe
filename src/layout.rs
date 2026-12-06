@@ -1,4 +1,4 @@
-//! グリッドの並び（1×2・1×3・2×2・3×3）と、枚数に応じた計算（単位6）。GTK には依存しない。
+//! グリッドの並び（1×2・1×3・2×2・3×3）と、マスの数・位置の計算（単位6）。GTK には依存しない。
 
 /// 並べ方の選択肢。1×N は横に N 個並べる
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,21 +73,6 @@ impl Layout {
     pub fn position(self, cell: usize) -> (usize, usize) {
         (cell / self.columns(), cell % self.columns())
     }
-
-    /// 全 `total` 枚のうち、今の並びで表示する枚数（先頭から。足りなければ空きマス）
-    pub fn shown(self, total: usize) -> usize {
-        total.min(self.cells())
-    }
-}
-
-/// 副題の文字（案。正式な形は単位7で決める）。全部見えているなら「4 枚」、
-/// 一部なら「4 / 6 枚」
-pub fn subtitle(shown: usize, total: usize) -> String {
-    if shown >= total {
-        format!("{total} 枚")
-    } else {
-        format!("{shown} / {total} 枚")
-    }
 }
 
 #[cfg(test)]
@@ -134,21 +119,5 @@ mod tests {
         }
         assert_eq!(Layout::from_index(4), None);
         assert_eq!(Layout::from_index(u32::MAX), None);
-    }
-
-    #[test]
-    fn shown_is_capped_by_cells() {
-        assert_eq!(Layout::ThreeByThree.shown(24), 9);
-        assert_eq!(Layout::OneByTwo.shown(24), 2);
-        // 画像がマスより少ないと、残りは空きマス
-        assert_eq!(Layout::ThreeByThree.shown(4), 4);
-        assert_eq!(Layout::TwoByTwo.shown(0), 0);
-    }
-
-    #[test]
-    fn subtitle_shows_partial_and_full() {
-        assert_eq!(subtitle(4, 6), "4 / 6 枚");
-        assert_eq!(subtitle(4, 4), "4 枚");
-        assert_eq!(subtitle(2, 2), "2 枚");
     }
 }
